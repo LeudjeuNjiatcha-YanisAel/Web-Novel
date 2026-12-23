@@ -1,0 +1,19 @@
+{
+  "name": "OptiManga",
+  "short_name": "OptiManga",
+  "description": "Liseuse manga & anime premium : catalogue, favoris, historique, lecteur et export CBZ.",
+  "start_url": "/#/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e0c18",
+  "theme_color": "#0e0c18",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='56' fill='%23e8b968'/%3E%3Cpath d='M64 58h76c24 0 44 20 44 44v96H88c-13 0-24-11-24-24V58z' fill='%231f1403' fill-opacity='.18'/%3E%3Cpath d='M72 64h72c20 0 36 16 36 36v92H96c-13 0-24-11-24-24V64z' fill='%231f1403'/%3E%3Cpath d='M96 86h60M96 112h48' stroke='%23ffd98a' stroke-width='10' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "256x256",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
