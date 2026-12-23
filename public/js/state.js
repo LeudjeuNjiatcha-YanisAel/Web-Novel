@@ -271,6 +271,31 @@ export function collectionOf(sourceId, mangaId) {
   return serverState.collections.find((c) => c.items.some((f) => f.sourceId === sourceId && f.mangaId === mangaId)) || null;
 }
 
+export function upsertCollection(payload = {}) {
+  ensureCollections();
+  const name = String(payload.name || "").trim() || "Collection";
+  if (payload.id) {
+    const col = serverState.collections.find((c) => c.id === payload.id);
+    if (col) {
+      col.name = name;
+      scheduleSync();
+      return col;
+    }
+  }
+  const id = `col_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const col = { id, name, items: Array.isArray(payload.items) ? payload.items : [] };
+  serverState.collections.push(col);
+  scheduleSync();
+  return col;
+}
+
+export function removeCollection(collectionId) {
+  ensureCollections();
+  serverState.collections = serverState.collections.filter((c) => c.id !== collectionId);
+  if (!serverState.collections.length) serverState.collections = defaultCollections();
+  scheduleSync();
+}
+
 export function markFavoriteSeen(sourceId, mangaId, chapterCount) {
   const fav = serverState.favorites.find((f) => f.sourceId === sourceId && f.mangaId === mangaId);
   if (!fav) return;
