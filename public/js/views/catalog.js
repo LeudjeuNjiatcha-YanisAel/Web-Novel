@@ -387,6 +387,8 @@ export function renderCatalog({ params, viewRoot }) {
   // Bases (extensions + genres) puis première recherche
   // Charge les données de base puis lance la première recherche.
   async function init() {
+    // Lance la recherche tout de suite pour ne pas bloquer l'affichage sur les métadonnées.
+    runSearch();
     // Bloc protégé pour les appels de démarrage.
     try {
       // Lance en parallèle la récupération des extensions et des genres.
@@ -417,8 +419,6 @@ export function renderCatalog({ params, viewRoot }) {
     } catch {
       /* repli : recherche sans filtre de source */
     }
-    // Lance la recherche initiale.
-    runSearch();
   }
 
   // Affiche la carte « reprendre la lecture ».
