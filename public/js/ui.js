@@ -248,6 +248,7 @@ export function toast(msg, type = "success") {
   const el = document.createElement("div");
   // On lui applique la classe de toast et le type fourni.
   el.className = `toast ${type}`;
+  el.setAttribute("role", type === "error" ? "alert" : "status");
   // On insère l'icône adaptée au type et le message échappé.
   el.innerHTML = `${icon(type === "error" ? "close" : type === "info" ? "info" : "check", 17)}<span>${escapeHtml(msg)}</span>`;
   // On ajoute la notification au conteneur.
