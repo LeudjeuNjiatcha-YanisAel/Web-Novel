@@ -18,6 +18,8 @@ export const defaults = {
   fontScale: 100,
   // Réduction des animations (auto | on | off).
   reduceMotion: "auto",
+  // Vérifier les nouveautés des favoris sur l'accueil.
+  notifyUpdates: true,
   // On regroupe les préférences liées au lecteur.
   reader: {
     // Mode d'affichage par défaut : page par page (paged | strip | double).
@@ -56,6 +58,7 @@ function loadPrefs() {
       density: parsed.density || defaults.density,
       fontScale: Number(parsed.fontScale) || defaults.fontScale,
       reduceMotion: parsed.reduceMotion || defaults.reduceMotion,
+      notifyUpdates: parsed.notifyUpdates !== false,
       // On fusionne les préférences du lecteur avec les valeurs par défaut.
       reader: { ...defaults.reader, ...(parsed.reader || {}) },
     // On referme l'objet renvoyé.
