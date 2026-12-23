@@ -52,30 +52,24 @@ registerRoutes([
 // On referme la liste des routes.
 ]);
 
-// ---- Thème (sidebar + topbar)
-// On déclare la fonction qui applique le thème courant à la page.
+// ---- Thème + préférences UI (sidebar + topbar)
 function applyTheme() {
-  // On considère le thème sombre sauf si la préférence vaut « light ».
   const dark = prefs.theme !== "light";
-  // On positionne l'attribut data-theme sur la racine du document.
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-  // On sélectionne toutes les icônes de lune présentes dans l'interface.
-  document.querySelectorAll("#theme-icon-moon, #topbar-icon-moon").forEach((el) => {
-    // On les affiche en mode sombre et les masque en mode clair.
-    el.style.display = dark ? "" : "none";
-  // On referme la boucle des icônes de lune.
-  });
-  // On sélectionne toutes les icônes de soleil présentes dans l'interface.
-  document.querySelectorAll("#theme-icon-sun, #topbar-icon-sun").forEach((el) => {
-    // On les masque en mode sombre et les affiche en mode clair.
-    el.style.display = dark ? "none" : "";
-  // On referme la boucle des icônes de soleil.
-  });
-  // On récupère l'étiquette texte du bouton de thème.
+  document.documentElement.dataset.accent = prefs.accent || "champagne";
+  document.documentElement.dataset.density = prefs.density || "comfortable";
+  document.documentElement.style.setProperty("--font-scale", String((prefs.fontScale || 100) / 100));
+  document.documentElement.style.fontSize = `${Math.round((prefs.fontScale || 100) * 0.15) / 10 + 13.5}px`;
+
+  const reduce = prefs.reduceMotion || "auto";
+  const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const shouldReduce = reduce === "on" || (reduce === "auto" && !!mq?.matches);
+  document.documentElement.classList.toggle("reduce-motion", shouldReduce);
+
+  document.querySelectorAll("#theme-icon-moon, #topbar-icon-moon").forEach((el) => { el.style.display = dark ? "" : "none"; });
+  document.querySelectorAll("#theme-icon-sun, #topbar-icon-sun").forEach((el) => { el.style.display = dark ? "none" : ""; });
   const label = document.getElementById("theme-toggle-label");
-  // On met à jour le libellé selon le thème actif, s'il existe.
   if (label) label.textContent = dark ? "Thème" : "Mode clair";
-// On referme la fonction applyTheme.
 }
 
 // On attache un écouteur de clic à chaque bouton de bascule du thème.
