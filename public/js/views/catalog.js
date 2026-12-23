@@ -300,10 +300,13 @@ export function renderCatalog({ params, viewRoot }) {
       grid.innerHTML = skeletonGrid(9);
       // Affiche un message de recherche en cours.
       countEl.innerHTML = "<span>Recherche…</span>";
+      // Annule la requête précédente pour ne pas attendre une réponse obsolète.
+      if (activeController) activeController.abort();
+      activeController = new AbortController();
       // Bloc protégé pour capturer les erreurs réseau.
       try {
         // Appelle l'API de recherche avec les filtres courants.
-        const res = await api.search({ ...filters, limit: PAGE_SIZE, offset });
+        const res = await api.search({ ...filters, limit: PAGE_SIZE, offset }, { signal: activeController.signal, noCache: false });
         // Ignore la réponse si une autre recherche a été lancée entre-temps.
         if (mySeq !== seq) return;
         // Applique la page reçue en mode remplacement.
@@ -328,6 +331,7 @@ export function renderCatalog({ params, viewRoot }) {
         renderGrid(true);
       // Gestion des erreurs.
       } catch (err) {
+        if (err?.name === "AbortError") return;
         // Ignore si une autre recherche a pris le relais.
         if (mySeq !== seq) return;
         // Affiche un état d'erreur.
@@ -355,10 +359,12 @@ export function renderCatalog({ params, viewRoot }) {
     sentinel.classList.add("loading");
     // Nouvelle séquence pour cette requête.
     const mySeq = ++seq;
+    if (activeController) activeController.abort();
+    activeController = new AbortController();
     // Bloc protégé pour la requête.
     try {
       // Demande la page suivante à l'API.
-      const res = await api.search({ ...filters, limit: PAGE_SIZE, offset });
+      const res = await api.search({ ...filters, limit: PAGE_SIZE, offset }, { signal: activeController.signal });
       // Abandonne si une autre requête a pris le relais.
       if (mySeq !== seq) return;
       // Ajoute les résultats reçus à la suite.
@@ -367,6 +373,7 @@ export function renderCatalog({ params, viewRoot }) {
       renderGrid(false);
     // Gestion des erreurs.
     } catch (err) {
+      if (err?.name === "AbortError") return;
       // Signale l'échec seulement si c'est encore la requête courante.
       if (mySeq === seq) toast(err.message || "Impossible de charger la suite.", "error");
     // Bloc exécuté dans tous les cas.
