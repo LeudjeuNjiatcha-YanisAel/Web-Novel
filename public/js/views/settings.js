@@ -95,6 +95,15 @@ export async function renderSettings({ viewRoot }) {
           </div>
 
           <div class="setting-card">
+            <h3>Nouveautés favoris</h3>
+            <p>Affiche une section sur l'accueil quand de nouveaux chapitres sont détectés.</p>
+            <div class="toggle-line">
+              <div><label for="updates-toggle">Surveiller les nouveautés</label><small>Utilise l'endpoint /api/updates (peut prendre quelques secondes selon les sources).</small></div>
+              <button class="btn ${prefs.notifyUpdates !== false ? "btn-primary" : ""}" id="updates-toggle" type="button">${prefs.notifyUpdates !== false ? "Activé" : "Désactivé"}</button>
+            </div>
+          </div>
+
+          <div class="setting-card">
             <h3>Hors-ligne / PWA</h3>
             <p>Installe l'app pour un accès plus rapide. Les pages et images déjà consultées peuvent être réutilisées hors connexion.</p>
             <div class="option-row">
@@ -179,6 +188,14 @@ function wirePrefs(viewRoot) {
     applyPrefsNow();
   });
   range.addEventListener("change", () => { savePrefs(); toast("Taille du texte enregistrée."); });
+
+  viewRoot.querySelector("#updates-toggle")?.addEventListener("click", (e) => {
+    prefs.notifyUpdates = prefs.notifyUpdates === false;
+    savePrefs();
+    e.currentTarget.textContent = prefs.notifyUpdates ? "Activé" : "Désactivé";
+    e.currentTarget.classList.toggle("btn-primary", prefs.notifyUpdates);
+    toast(prefs.notifyUpdates ? "Nouveautés activées." : "Nouveautés désactivées.");
+  });
 }
 
 function wirePwa(viewRoot) {
