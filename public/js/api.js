@@ -113,7 +113,7 @@ export const api = {
   health: () => request("/api/health"),
 
   // On lance une recherche avec les paramètres fournis.
-  search: (params) => request("/api/search" + qs(params)),
+  search: (params, options = {}) => request("/api/search" + qs(params), options),
   // On récupère la liste des genres disponibles.
   genres: () => request("/api/genres"),
   // On récupère les statistiques globales.
