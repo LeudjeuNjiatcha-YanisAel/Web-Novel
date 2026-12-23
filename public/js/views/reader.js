@@ -34,7 +34,8 @@ export async function renderReader({ params, viewRoot, signal }) {
           <button class="tool-btn" data-prev title="Chapitre précédent">${icon("arrowLeft", 17)}</button>
           <button class="tool-btn" data-next title="Chapitre suivant">${icon("arrowRight", 17)}</button>
           <button class="tool-btn" data-toc title="Table des matières">${icon("list", 18)}</button>
-          <button class="tool-btn" data-settings title="Réglages">${icon("type", 18)}</button>
+          <button class="tool-btn" data-help title="Raccourcis">${icon("info", 18)}</button>
+          <button class="tool-btn" data-settings title="Réglages">${icon("settings", 18)}</button>
         </div>
         <div class="reader-top-progress"><i id="rd-progress"></i></div>
       </header>
@@ -48,6 +49,21 @@ export async function renderReader({ params, viewRoot, signal }) {
       </aside>
 
       <div class="settings-pop" id="rd-settings"></div>
+      <div class="settings-pop" id="rd-help" aria-label="Raccourcis clavier">
+        <div class="setting-row">
+          <div class="setting-label">Raccourcis clavier</div>
+          <div class="shortcuts-grid">
+            <div class="shortcut-item"><span>Page / chapitre suivant</span><kbd>→</kbd></div>
+            <div class="shortcut-item"><span>Page / chapitre précédent</span><kbd>←</kbd></div>
+            <div class="shortcut-item"><span>Sommaire</span><kbd>T</kbd></div>
+            <div class="shortcut-item"><span>Réglages</span><kbd>S</kbd></div>
+            <div class="shortcut-item"><span>Zoom + / -</span><kbd>+</kbd> <kbd>-</kbd></div>
+            <div class="shortcut-item"><span>Réinitialiser zoom</span><kbd>0</kbd></div>
+            <div class="shortcut-item"><span>Changer l'ajustement</span><kbd>F</kbd></div>
+            <div class="shortcut-item"><span>Fermer / retour</span><kbd>Échap</kbd></div>
+          </div>
+        </div>
+      </div>
     </div>
   `;
 
@@ -63,6 +79,7 @@ export async function renderReader({ params, viewRoot, signal }) {
   const tocDrawer = viewRoot.querySelector("#rd-toc");
   // Panneau flottant des réglages (mode, qualité, fond).
   const settingsPop = viewRoot.querySelector("#rd-settings");
+  const helpPop = viewRoot.querySelector("#rd-help");
   // Titre affiché dans la barre supérieure.
   const titleEl = viewRoot.querySelector("#rd-title");
   // Sous-titre (numéro de page, type de lecteur…).
@@ -139,22 +156,18 @@ export async function renderReader({ params, viewRoot, signal }) {
     order,
   });
 
-  // Câble les boutons de la barre supérieure (retour, préc./suiv., TOC, réglages).
+  // Chapitres/TOC dispo dans tous les cas.
+  buildSettings();
+  renderToc();
   wireTopNav();
 
   // Un épisode externe s'affiche dans une iframe : chemin de rendu dédié.
   if (isExternal) {
     renderExternalEmbed();
-    // On renvoie quand même un nettoyage pour libérer l'iframe et les minuteurs.
     return { cleanup };
   }
 
-  // Chapitre en images : construction des réglages, du sommaire et des pages.
-  buildSettings();
-  renderToc();
   installStage(manga, chapter);
-
-  // Objet rendu au routeur pour nettoyer la vue au démontage.
   return { cleanup };
 
   // ---- Helpers ------------------------------------------------------------
@@ -226,8 +239,25 @@ export async function renderReader({ params, viewRoot, signal }) {
     // Bouton réglages : bascule le panneau flottant.
     if (settingsPop) viewRoot.querySelector("[data-settings]").addEventListener("click", () => {
       settingsPop.classList.toggle("open");
+      helpPop?.classList.remove("open");
+    });
+    if (helpPop) viewRoot.querySelector("[data-help]").addEventListener("click", () => {
+      helpPop.classList.toggle("open");
+      settingsPop?.classList.remove("open");
     });
   }
+
+  // Ferme les popups au clic extérieur
+  const onDocClick = (e) => {
+    if (settingsPop && settingsPop.classList.contains("open") && !e.target.closest("#rd-settings") && !e.target.closest("[data-settings]")) {
+      settingsPop.classList.remove("open");
+    }
+    if (helpPop && helpPop.classList.contains("open") && !e.target.closest("#rd-help") && !e.target.closest("[data-help]")) {
+      helpPop.classList.remove("open");
+    }
+  };
+  document.addEventListener("click", onDocClick);
+  cleanupFns.push(() => document.removeEventListener("click", onDocClick));
 
   // Remplace l'écran par un message d'erreur (chapitre introuvable, serveur muet…).
   function showUnavailable(message, where) {
@@ -484,7 +514,7 @@ export async function renderReader({ params, viewRoot, signal }) {
       <div class="setting-row">
         <div class="setting-label">Mode de lecture</div>
         <div class="seg" data-seg="mode">
-          ${Object.entries({ paged: "Pages", strip: "Bande continue" }).map(([k, v]) => `<button data-v="${k}" class="${readerPrefs.mode === k ? "active" : ""}">${v}</button>`).join("")}
+          ${Object.entries({ paged: "Pages", strip: "Bande continue", double: "Double page" }).map(([k, v]) => `<button data-v="${k}" class="${readerPrefs.mode === k ? "active" : ""}">${v}</button>`).join("")}
         </div>
       </div>
       <div class="setting-row">
@@ -494,34 +524,58 @@ export async function renderReader({ params, viewRoot, signal }) {
         </div>
       </div>
       <div class="setting-row">
+        <div class="setting-label">Ajustement</div>
+        <div class="seg" data-seg="fit">
+          ${Object.entries({ width: "Largeur", height: "Hauteur", contain: "Contenir" }).map(([k, v]) => `<button data-v="${k}" class="${(readerPrefs.fit || "width") === k ? "active" : ""}">${v}</button>`).join("")}
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">Zoom <span id="zoom-val" style="color:var(--reader-text-2)">${Number(readerPrefs.zoom || 100)}%</span></div>
+        <div class="reader-zoom"><span>70</span><input id="zoom-range" type="range" min="70" max="160" step="5" value="${Number(readerPrefs.zoom || 100)}" /><span>160</span></div>
+      </div>
+      <div class="setting-row">
         <div class="setting-label">Fond</div>
         <div class="seg" data-seg="contrast">
           ${Object.entries({ dark: "Sombre", sepia: "Sépia", light: "Clair" }).map(([k, v]) => `<button data-v="${k}" class="${readerPrefs.contrast === k ? "active" : ""}">${v}</button>`).join("")}
         </div>
       </div>
+      <p class="muted" style="font-size:.74rem;line-height:1.6;margin-top:6px">Raccourcis: ←/→ pages, T sommaire, +/- zoom, 0 reset, F ajustement, Échap fermer.</p>
     `;
 
     // Un écouteur de clic par groupe segmenté.
     settingsPop.querySelectorAll("[data-seg]").forEach((seg) => {
       seg.addEventListener("click", (e) => {
-        // Bouton réellement cliqué (ou aucun).
         const btn = e.target.closest("button[data-v]");
         if (!btn) return;
-        // Désélectionne tous les boutons du groupe, puis active le clic.
         seg.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
-        // Enregistre le choix dans les préférences du lecteur.
         readerPrefs[seg.dataset.seg] = btn.dataset.v;
-        // Le contraste s'applique immédiatement au thème de l'écran.
         if (seg.dataset.seg === "contrast") screen.dataset.theme = readerPrefs.contrast;
-        // Persiste les préférences.
         savePrefs();
-        // Mode ou qualité changés : on reconstruit l'affichage des pages.
         if (seg.dataset.seg !== "contrast" && typeof installStage === "function" && chapter) {
           installStage(manga, chapter);
         }
       });
     });
+
+    const zoomRange = settingsPop.querySelector("#zoom-range");
+    const zoomVal = settingsPop.querySelector("#zoom-val");
+    if (zoomRange) {
+      zoomRange.addEventListener("input", () => {
+        readerPrefs.zoom = Number(zoomRange.value);
+        if (zoomVal) zoomVal.textContent = `${readerPrefs.zoom}%`;
+        // apply without remount when possible
+        const target = stage.querySelector(".reader-spread") || (stage.querySelector("#rd-strip") ? stage.querySelector("#rd-strip") : stage.querySelector(".reader-page"));
+        const wrap = stage.querySelector(".reader-page-wrap");
+        if (target) {
+          const z = readerPrefs.zoom / 100;
+          target.style.transform = z === 1 ? "" : `scale(${z})`;
+          target.style.transformOrigin = "top center";
+          wrap?.classList.toggle("zoomed", z !== 1);
+        }
+      });
+      zoomRange.addEventListener("change", () => savePrefs());
+    }
   }
 
   // ---- Affichage des pages ------------------------------------------------
@@ -547,8 +601,10 @@ export async function renderReader({ params, viewRoot, signal }) {
         : 0;
     const ratio = typeof restoreRatio === "number" ? restoreRatio : savedRatio;
 
-    // Mode bande continue, ou mode paginé par défaut.
-    stageCleanup = readerPrefs.mode === "strip" ? installStrip(urls, ratio) : installPaged(urls, ratio);
+    // Mode bande continue, double page ou paginé.
+    if (readerPrefs.mode === "strip") stageCleanup = installStrip(urls, ratio);
+    else if (readerPrefs.mode === "double") stageCleanup = installPaged(urls, ratio, { double: true });
+    else stageCleanup = installPaged(urls, ratio, { double: false });
   }
 
   async function refreshPages(ratio) {
@@ -567,91 +623,101 @@ export async function renderReader({ params, viewRoot, signal }) {
   }
 
   // --- Mode paginé : une page à la fois, zones de clic + clavier
-  function installPaged(urls, savedRatio) {
-    // Index de la page affichée, calculé depuis la position sauvegardée.
+  function installPaged(urls, savedRatio, opts = {}) {
+    const doubleMode = !!opts.double && window.innerWidth > 900;
+    const stepSize = doubleMode ? 2 : 1;
     let pageIdx = Math.max(0, Math.min(urls.length - 1, Math.round(savedRatio * (urls.length - 1))));
+    if (doubleMode) pageIdx = pageIdx - (pageIdx % 2);
+    const reduceMotion = document.documentElement.classList.contains("reduce-motion");
 
-    // Structure : zones cliquables gauche/droite, figure centrale, pastille de page.
     stage.innerHTML = `
       <div class="reader-pages" id="rd-pages">
         <button class="clickzone z-left" data-pg="prev" aria-label="Page précédente"></button>
-        <figure class="reader-page" id="rd-page">
-          <img id="rd-img" alt="Page de manga" />
-          <div class="reader-page-shine" aria-hidden="true"></div>
-        </figure>
+        <div class="reader-page-wrap fit-${escapeHtml(readerPrefs.fit || "width")}" id="rd-page-wrap">
+          ${doubleMode
+            ? `<div class="reader-spread" id="rd-spread">
+                <figure class="reader-page"><img id="rd-img-a" alt="Page de manga" /><div class="reader-page-shine" aria-hidden="true"></div></figure>
+                <figure class="reader-page" id="rd-page-b-wrap"><img id="rd-img-b" alt="Page de manga" /><div class="reader-page-shine" aria-hidden="true"></div></figure>
+              </div>`
+            : `<figure class="reader-page" id="rd-page"><img id="rd-img" alt="Page de manga" /><div class="reader-page-shine" aria-hidden="true"></div></figure>`}
+        </div>
         <button class="clickzone z-right" data-pg="next" aria-label="Page suivante"></button>
         <div class="reader-page-pill" id="rd-page-pill" aria-live="polite"></div>
       </div>`;
 
-    // Figure centrale contenant l'image.
-    const pageEl = stage.querySelector("#rd-page");
-    // L'image de la page courante.
-    const img = stage.querySelector("#rd-img");
-    // Pastille affichant « page courante / total ».
+    const wrap = stage.querySelector("#rd-page-wrap");
     const pill = stage.querySelector("#rd-page-pill");
-    // Zones de clic bord gauche et bord droit.
     const prevZone = stage.querySelector(".z-left");
     const nextZone = stage.querySelector(".z-right");
+    const imgA = stage.querySelector("#rd-img") || stage.querySelector("#rd-img-a");
+    const imgB = stage.querySelector("#rd-img-b");
+    const pageBWrap = stage.querySelector("#rd-page-b-wrap");
     const preloadLinks = [];
     const preloadTimers = [];
 
-    // Affiche la page d'index `i` et gère le préchargement de la suivante.
-    function setPage(i, preload = true) {
-      // Index hors bornes : on ne fait rien.
-      if (i < 0 || i >= urls.length) return;
-      pageIdx = i;
-      // État visuel « en cours de chargement ».
-      img.classList.remove("failed");
+    function applyZoom() {
+      const z = Math.max(70, Math.min(160, Number(readerPrefs.zoom || 100))) / 100;
+      const target = stage.querySelector(".reader-spread") || stage.querySelector(".reader-page");
+      if (target) {
+        target.style.transform = z === 1 ? "" : `scale(${z})`;
+        target.style.transformOrigin = "top center";
+      }
+      wrap?.classList.toggle("zoomed", z !== 1);
+    }
+
+    function loadImg(img, url, labelText) {
+      if (!img) return;
+      img.classList.remove("failed", "loaded");
       img.classList.add("loading");
       delete img.dataset.retried;
-      // Image prête : on révèle la page.
-      img.onload = () => {
-        img.classList.remove("loading", "failed");
-        img.classList.add("loaded");
-      };
-      // Image en échec : on tente l'URL d'origine avant de signaler l'erreur.
+      img.onload = () => { img.classList.remove("loading", "failed"); img.classList.add("loaded"); };
       img.onerror = () => {
         const direct = directImageUrl(img.src);
-        if (direct && direct !== img.src && !img.dataset.retried) {
-          img.dataset.retried = "1";
-          img.src = direct;
-          return;
-        }
-        img.classList.remove("loading");
-        img.classList.add("failed");
-        img.alt = "Page indisponible";
+        if (direct && direct !== img.src && !img.dataset.retried) { img.dataset.retried = "1"; img.src = direct; return; }
+        img.classList.remove("loading"); img.classList.add("failed"); img.alt = "Page indisponible";
         toast("Une page n'a pas pu être chargée.", "error");
         refreshPages(pageIdx / Math.max(1, urls.length - 1));
       };
-      // Change la source de l'image.
-      img.src = urls[i];
-      img.alt = `Page ${i + 1}`;
-      // Masque la zone « précédent » sur la première page.
-      prevZone.style.visibility = i === 0 ? "hidden" : "";
-      // Masque la zone « suivant » sur la dernière page.
-      nextZone.style.visibility = i === urls.length - 1 ? "hidden" : "";
-      // Met à jour la barre de progression globale.
-      progressEl.style.width = `${((i + 1) / urls.length) * 100}%`;
-      // Met à jour la pastille de page.
-      if (pill) pill.textContent = `${i + 1} / ${urls.length}`;
-      // Met à jour le sous-titre de la barre supérieure.
-      subEl.textContent = `${label} ${order ?? ""} · Page ${i + 1} / ${urls.length}`;
-      // Précharge discrètement la page suivante pour une navigation fluide.
-      if (preload && i + 1 < urls.length) {
+      img.src = url;
+      img.alt = labelText;
+    }
+
+    function preloadAround(i) {
+      const candidates = [i + stepSize, i + stepSize + 1, i - 1].filter((n) => n >= 0 && n < urls.length);
+      candidates.forEach((n) => {
         const link = document.createElement("link");
-        link.rel = "preload";
-        link.as = "image";
-        link.href = urls[i + 1];
-        document.head.appendChild(link);
-        preloadLinks.push(link);
-        // Retire le <link> après usage pour ne pas polluer le <head>.
-        preloadTimers.push(setTimeout(() => link.remove(), 3000));
+        link.rel = "preload"; link.as = "image"; link.href = urls[n];
+        document.head.appendChild(link); preloadLinks.push(link);
+        preloadTimers.push(setTimeout(() => link.remove(), 4000));
+      });
+    }
+
+    function setPage(i, preload = true) {
+      if (i < 0 || i >= urls.length) return;
+      pageIdx = doubleMode ? (i - (i % 2)) : i;
+      loadImg(imgA, urls[pageIdx], `Page ${pageIdx + 1}`);
+      if (doubleMode && imgB) {
+        const second = pageIdx + 1;
+        if (second < urls.length) {
+          pageBWrap.style.display = "";
+          loadImg(imgB, urls[second], `Page ${second + 1}`);
+        } else {
+          pageBWrap.style.display = "none";
+          imgB.removeAttribute("src");
+        }
       }
-      // Programme l'enregistrement de la progression.
+      prevZone.style.visibility = pageIdx === 0 ? "hidden" : "";
+      const atEnd = pageIdx + stepSize >= urls.length;
+      nextZone.style.visibility = atEnd ? "hidden" : "";
+      progressEl.style.width = `${((Math.min(urls.length, pageIdx + stepSize)) / urls.length) * 100}%`;
+      const labelPage = doubleMode && pageIdx + 1 < urls.length ? `${pageIdx + 1}-${pageIdx + 2}` : `${pageIdx + 1}`;
+      if (pill) pill.textContent = `${labelPage} / ${urls.length}`;
+      subEl.textContent = `${label} ${order ?? ""} · Page ${labelPage} / ${urls.length}`;
+      if (preload) preloadAround(pageIdx);
+      applyZoom();
       scheduleSave();
     }
 
-    // Enregistre la position de lecture, groupée pour limiter les écritures.
     function scheduleSave() {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
@@ -665,39 +731,48 @@ export async function renderReader({ params, viewRoot, signal }) {
       }, 500);
     }
 
-    // Page suivante, ou chapitre suivant en fin de chapitre.
     function nextPage() {
-      if (pageIdx < urls.length - 1) setPage(pageIdx + 1);
+      const next = pageIdx + stepSize;
+      if (next < urls.length) setPage(next);
       else if (nextChap) goChapter(nextChap);
     }
-    // Page précédente, ou chapitre précédent en début de chapitre.
     function prevPage() {
-      if (pageIdx > 0) setPage(pageIdx - 1);
+      const prev = pageIdx - stepSize;
+      if (prev >= 0) setPage(prev);
       else if (prevChap) goChapter(prevChap);
     }
 
-    // Les zones latérales déclenchent la navigation.
     prevZone.addEventListener("click", prevPage);
     nextZone.addEventListener("click", nextPage);
 
-    // Raccourcis clavier du mode paginé.
     const onKey = (e) => {
-      // On ignore le clavier lorsque l'utilisateur tape dans un champ.
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      // Échap : ferme d'abord un panneau ouvert, sinon quitte le lecteur.
+      const k = e.key.toLowerCase();
       if (e.key === "Escape") {
+        if (helpPop.classList.contains("open")) return helpPop.classList.remove("open");
         if (settingsPop.classList.contains("open")) return settingsPop.classList.remove("open");
         if (tocDrawer.classList.contains("open")) return closeToc();
         navigate(`/manga/${sourceId}/${mangaId}`);
       } else if (e.key === "ArrowRight") nextPage();
       else if (e.key === "ArrowLeft") prevPage();
-      // Touche « T » : bascule le tiroir des chapitres.
-      else if (e.key.toLowerCase() === "t") tocDrawer.classList.contains("open") ? closeToc() : openToc();
+      else if (k === "t") tocDrawer.classList.contains("open") ? closeToc() : openToc();
+      else if (k === "s") { settingsPop.classList.toggle("open"); helpPop.classList.remove("open"); }
+      else if (k === "+" || k === "=") { readerPrefs.zoom = Math.min(160, Number(readerPrefs.zoom || 100) + 10); savePrefs(); applyZoom(); syncZoomLabel(); }
+      else if (k === "-" || k === "_") { readerPrefs.zoom = Math.max(70, Number(readerPrefs.zoom || 100) - 10); savePrefs(); applyZoom(); syncZoomLabel(); }
+      else if (k === "0") { readerPrefs.zoom = 100; savePrefs(); applyZoom(); syncZoomLabel(); }
+      else if (k === "f") { const fits=["width","height","contain"]; readerPrefs.fit = fits[(fits.indexOf(readerPrefs.fit||"width")+1)%fits.length]; savePrefs(); installStage(manga, chapter, pageIdx / Math.max(1, urls.length - 1)); }
+      else if (k === "?") { helpPop.classList.toggle("open"); settingsPop.classList.remove("open"); }
     };
     window.addEventListener("keydown", onKey);
 
-    // Affiche la page de reprise.
+    function syncZoomLabel() {
+      const el = viewRoot.querySelector("#zoom-val");
+      const r = viewRoot.querySelector("#zoom-range");
+      if (el) el.textContent = `${Number(readerPrefs.zoom || 100)}%`;
+      if (r) r.value = String(Number(readerPrefs.zoom || 100));
+    }
+
     setPage(pageIdx);
 
     return () => {
@@ -709,14 +784,17 @@ export async function renderReader({ params, viewRoot, signal }) {
 
   // --- Mode bande : toutes les pages empilées avec défilement
   function installStrip(urls, savedRatio) {
-    // Empile toutes les pages en images (les 4 premières chargées d'emblée).
+    const fit = readerPrefs.fit || "width";
+    const zoom = Math.max(70, Math.min(160, Number(readerPrefs.zoom || 100))) / 100;
     stage.innerHTML = `
-      <div class="reader-strip" id="rd-strip">
-        ${urls.map((u, i) => `<img src="${escapeHtml(u)}" alt="Page ${i + 1}" loading="${i < 4 ? "eager" : "lazy"}" decoding="async" />`).join("")}
+      <div class="reader-page-wrap fit-${escapeHtml(fit)} ${zoom!==1?"zoomed":""}" id="rd-strip-wrap" style="overflow:auto; align-items:flex-start;">
+        <div class="reader-strip" id="rd-strip" style="${zoom!==1?`transform:scale(${zoom});transform-origin:top center;`:""}">
+          ${urls.map((u, i) => `<img src="${escapeHtml(u)}" alt="Page ${i + 1}" loading="${i < 4 ? "eager" : "lazy"}" decoding="async" />`).join("")}
+        </div>
       </div>`;
 
-    // Conteneur défilant contenant toutes les pages.
     const strip = stage.querySelector("#rd-strip");
+    const wrap = stage.querySelector("#rd-strip-wrap");
 
     const onImgError = (e) => {
       const target = e.target;
@@ -729,23 +807,17 @@ export async function renderReader({ params, viewRoot, signal }) {
       }
       target.classList.add("failed");
       target.alt = "Page indisponible";
-      const max = strip.scrollHeight - strip.clientHeight;
-      refreshPages(max > 0 ? strip.scrollTop / max : 0);
+      const max = wrap.scrollHeight - wrap.clientHeight;
+      refreshPages(max > 0 ? wrap.scrollTop / max : 0);
     };
     strip.addEventListener("error", onImgError, true);
 
-    // Recalcule progression, sous-titre et sauvegarde depuis la position de défilement.
     function updateFromScroll() {
-      // Course de défilement maximale.
-      const max = strip.scrollHeight - strip.clientHeight;
-      // Ratio de lecture (0 = haut, 1 = bas).
-      const ratio = max > 0 ? strip.scrollTop / max : 1;
-      // Barre de progression de la barre supérieure.
+      const max = wrap.scrollHeight - wrap.clientHeight;
+      const ratio = max > 0 ? wrap.scrollTop / max : 1;
       progressEl.style.width = `${Math.min(100, Math.max(0, ratio * 100))}%`;
-      // Estimation du nombre de pages parcourues (arrondi à la dizaine).
       const pageCount = Math.min(urls.length, Math.max(1, Math.round((ratio * urls.length) / 10) * 10) + 10);
       subEl.textContent = `${label} ${order ?? ""} · ~${Math.min(urls.length, pageCount)} / ${urls.length}`;
-      // Sauvegarde différée de la position (évite d'écrire à chaque pixel).
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         saveReadingPosition(sourceId, mangaId, {
@@ -756,60 +828,53 @@ export async function renderReader({ params, viewRoot, signal }) {
           ratio,
         });
       }, 600);
-      // Met à jour l'affichage (masquage) de la barre supérieure.
       handleTopbarAutoHide(ratio);
     }
 
-    // Ratio précédent, pour détecter le sens du défilement.
     let lastRatio = 0;
-    // Au défilement : met à jour la progression et masque la barre vers le bas.
     const onScroll = () => {
-      const max = strip.scrollHeight - strip.clientHeight;
-      const ratio = max > 0 ? strip.scrollTop / max : 1;
+      const max = wrap.scrollHeight - wrap.clientHeight;
+      const ratio = max > 0 ? wrap.scrollTop / max : 1;
       updateFromScroll();
-      // Masque la barre supérieure quand on descend, la réaffiche sinon.
       topbar.classList.toggle("rd-top-hide", ratio - lastRatio > 0.001 && ratio > 0.02);
       lastRatio = ratio;
     };
-    // Écoute le défilement en mode passif (plus performant).
-    strip.addEventListener("scroll", onScroll, { passive: true });
+    wrap.addEventListener("scroll", onScroll, { passive: true });
 
-    // Raccourcis clavier du mode bande (navigation entre chapitres).
     const onKey = (e) => {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const k = e.key.toLowerCase();
       if (e.key === "Escape") {
+        if (helpPop.classList.contains("open")) return helpPop.classList.remove("open");
         if (settingsPop.classList.contains("open")) return settingsPop.classList.remove("open");
         if (tocDrawer.classList.contains("open")) return closeToc();
         navigate(`/manga/${sourceId}/${mangaId}`);
-      } else if (e.key === "ArrowRight") {
-        if (nextChap) goChapter(nextChap);
-      } else if (e.key === "ArrowLeft") {
-        if (prevChap) goChapter(prevChap);
-      } else if (e.key.toLowerCase() === "t") tocDrawer.classList.contains("open") ? closeToc() : openToc();
+      } else if (e.key === "ArrowRight") { if (nextChap) goChapter(nextChap); }
+      else if (e.key === "ArrowLeft") { if (prevChap) goChapter(prevChap); }
+      else if (k === "t") tocDrawer.classList.contains("open") ? closeToc() : openToc();
+      else if (k === "s") { settingsPop.classList.toggle("open"); helpPop.classList.remove("open"); }
+      else if (k === "+" || k === "=") { readerPrefs.zoom = Math.min(160, Number(readerPrefs.zoom || 100) + 10); savePrefs(); installStage(manga, chapter, lastRatio); }
+      else if (k === "-" || k === "_") { readerPrefs.zoom = Math.max(70, Number(readerPrefs.zoom || 100) - 10); savePrefs(); installStage(manga, chapter, lastRatio); }
+      else if (k === "0") { readerPrefs.zoom = 100; savePrefs(); installStage(manga, chapter, lastRatio); }
+      else if (k === "f") { const fits=["width","height","contain"]; readerPrefs.fit = fits[(fits.indexOf(readerPrefs.fit||"width")+1)%fits.length]; savePrefs(); installStage(manga, chapter, lastRatio); }
+      else if (k === "?") { helpPop.classList.toggle("open"); settingsPop.classList.remove("open"); }
     };
     window.addEventListener("keydown", onKey);
 
-    // S'assure que la barre supérieure est visible au montage.
     topbar.classList.remove("rd-top-hide");
-    // Après le premier rendu, restaure la position de défilement sauvegardée.
     requestAnimationFrame(() => {
-      const max = strip.scrollHeight - strip.clientHeight;
-      strip.style.scrollBehavior = "auto";
-      // On ne restaure que si la position n'est pas déjà en tête ou en fin.
-      if (savedRatio > 0 && savedRatio < 0.98 && max > 0) {
-        strip.scrollTop = max * savedRatio;
-      }
-      // Synchronise l'affichage avec la position finale.
+      const max = wrap.scrollHeight - wrap.clientHeight;
+      const behavior = document.documentElement.classList.contains("reduce-motion") ? "auto" : "auto";
+      wrap.style.scrollBehavior = behavior;
+      if (savedRatio > 0 && savedRatio < 0.98 && max > 0) wrap.scrollTop = max * savedRatio;
       updateFromScroll();
-      requestAnimationFrame(() => {
-        strip.style.scrollBehavior = "";
-      });
+      requestAnimationFrame(() => { wrap.style.scrollBehavior = ""; });
     });
 
     return () => {
       window.removeEventListener("keydown", onKey);
-      strip.removeEventListener("scroll", onScroll);
+      wrap.removeEventListener("scroll", onScroll);
       strip.removeEventListener("error", onImgError, true);
     };
   }
@@ -817,16 +882,5 @@ export async function renderReader({ params, viewRoot, signal }) {
   // Stub : le masquage de la barre est géré directement dans le scroll de la bande.
   function handleTopbarAutoHide() {
     /* géré dans le scroll du mode bande */
-  }
-}
-
-function directImageUrl(url) {
-  const str = String(url || "");
-  try {
-    const parsed = new URL(str, location.href);
-    if (parsed.origin !== location.origin || parsed.pathname !== "/api/image") return str;
-    return parsed.searchParams.get("url") || str;
-  } catch {
-    return str;
   }
 }
