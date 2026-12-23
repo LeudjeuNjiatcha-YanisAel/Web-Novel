@@ -9,7 +9,7 @@ import { icon } from "../icons.js";
 // Importe des utilitaires d'interface variés.
 import { escapeHtml, heroImage, ratingBadge, statusInfo, toast, emptyState, modal, formatCount, coverAccent } from "../ui.js";
 // Importe les fonctions d'état liées aux favoris et à la progression.
-import { isFavorite, toggleFavorite, getProgress, isChapterRead, readRatio } from "../state.js";
+import { isFavorite, toggleFavorite, getProgress, isChapterRead, readRatio, serverState, addToCollection, removeFromCollection, upsertCollection } from "../state.js";
 
 // Fonction de rendu de la fiche manga.
 export async function renderManga({ params, viewRoot, signal }) {
@@ -84,6 +84,14 @@ export async function renderManga({ params, viewRoot, signal }) {
           <button id="read-cta" class="btn btn-primary">${icon(isAnime ? "play" : "bookOpen", 17)} <span id="read-cta-label"></span></button>
           <button id="fav-cta" class="btn">${icon("heart", 16)} <span id="fav-label"></span></button>
           ${isAnime ? "" : `<button id="export-cta" class="btn">${icon("download", 16)} CBZ</button>`}
+        </div>
+        <div class="collection-bar" id="collection-bar">
+          <label class="muted" for="collection-select" style="font-size:.8rem;font-weight:600;">Collection</label>
+          <select id="collection-select" class="select">
+            <option value="">Ajouter à une collection…</option>
+          </select>
+          <button id="collection-create" class="btn btn-ghost btn-sm" type="button">${icon("plus", 14)} Nouvelle</button>
+          <span id="collection-state" class="muted" style="font-size:.76rem"></span>
         </div>
         <div class="read-progress-box">
           <div class="read-progress-label"><span>Progression</span><strong id="ratio-label"></strong></div>
@@ -193,6 +201,8 @@ export async function renderManga({ params, viewRoot, signal }) {
   // Bouton d'export CBZ (absent pour les animes) : ouvre la modale.
   viewRoot.querySelector("#export-cta")?.addEventListener("click", () => openCbzModal(manga));
 
+  wireCollections(viewRoot, manga);
+
   // ---- Chapitres
   // Affiche d'abord tous les chapitres.
   renderChapters("");
@@ -259,6 +269,57 @@ export async function renderManga({ params, viewRoot, signal }) {
       });
     });
   }
+}
+
+function wireCollections(viewRoot, manga) {
+  const select = viewRoot.querySelector("#collection-select");
+  const createBtn = viewRoot.querySelector("#collection-create");
+  const state = viewRoot.querySelector("#collection-state");
+  if (!select) return;
+
+  const render = () => {
+    const cols = Array.isArray(serverState.collections) ? serverState.collections : [];
+    const hasFav = isFavorite(manga.sourceId, manga.id);
+    select.innerHTML = `<option value="">Ajouter à une collection…</option>` + cols.map((c) => {
+      const inIt = (c.items || []).some((it) => it.sourceId === manga.sourceId && it.mangaId === manga.id);
+      return `<option value="${escapeHtml(c.id)}">${inIt ? "Retirer de" : "Ajouter à"} ${escapeHtml(c.name)}</option>`;
+    }).join("");
+    const names = cols.filter((c) => (c.items || []).some((it) => it.sourceId === manga.sourceId && it.mangaId === manga.id)).map((c) => c.name);
+    state.textContent = names.length ? `Dans : ${names.join(", ")}` : (hasFav ? "Dans les favoris, sans collection." : "Ajoute en favori puis range en collection.");
+  };
+  render();
+
+  select.addEventListener("change", () => {
+    const colId = select.value;
+    if (!colId) return;
+    const cols = Array.isArray(serverState.collections) ? serverState.collections : [];
+    const col = cols.find((c) => c.id === colId);
+    if (!col) return;
+    const inIt = (col.items || []).some((it) => it.sourceId === manga.sourceId && it.mangaId === manga.id);
+    if (!isFavorite(manga.sourceId, manga.id)) toggleFavorite(manga);
+    if (inIt) { removeFromCollection(colId, manga.sourceId, manga.id); toast(`Retiré de « ${col.name} ».`); }
+    else { addToCollection(colId, manga); toast(`Ajouté à « ${col.name} ».`); }
+    select.value = "";
+    render();
+  });
+
+  createBtn?.addEventListener("click", () => {
+    modal({
+      title: "Nouvelle collection",
+      text: "Crée une collection puis ajoute ce manga dedans.",
+      body: `<div class="modal-inputs"><div><div class="input-label">Nom</div><input id="col-name" class="field" type="text" maxlength="40" placeholder="Ex. À lire" /></div></div>`,
+      actions: [{ label: "Créer", type: "primary", onClick: async ({ close, root }) => {
+        const name = root.querySelector("#col-name").value.trim();
+        if (!name) return toast("Choisis un nom.", "error");
+        const col = upsertCollection({ name });
+        if (!isFavorite(manga.sourceId, manga.id)) toggleFavorite(manga);
+        addToCollection(col.id, manga);
+        close();
+        toast(`Collection « ${name} » créée.`);
+        render();
+      }}],
+    });
+  });
 }
 
 // Construit un badge HTML si un libellé est fourni.
