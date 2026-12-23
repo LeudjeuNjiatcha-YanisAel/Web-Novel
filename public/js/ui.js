@@ -113,7 +113,8 @@ export function coverImageTag(manga, alt = "", loading = "lazy") {
   const seed = escapeHtml(manga?.id || manga?.title || "M");
   const label = escapeHtml(alt || manga?.title || "");
   // On renvoie l'image avec les données nécessaires au repli global.
-  return `<img src="${src}" alt="${label}" loading="${loading}" decoding="async" data-cover-fallback data-cover-seed="${seed}" data-cover-alt="${label}" />`;
+  const fp = loading === "lazy" ? "low" : "auto";
+  return `<img src="${src}" alt="${label}" loading="${loading}" decoding="async" fetchpriority="${fp}" data-cover-fallback data-cover-seed="${seed}" data-cover-alt="${label}" />`;
 // On referme la fonction coverImageTag.
 }
 
