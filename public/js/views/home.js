@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { navigate } from "../router.js";
 import { icon } from "../icons.js";
 import { escapeHtml, coverImage, coverImageTag, formatCount, toast } from "../ui.js";
-import { serverState, favoriteHasUpdates, markFavoriteSeen } from "../state.js";
+import { serverState, markFavoriteSeen, prefs } from "../state.js";
 
 const REDUCE_MOTION =
   typeof window !== "undefined" &&
@@ -205,6 +205,7 @@ function animateCount(el, target) {
 async function loadUpdates(viewRoot, reveal) {
   const slot = viewRoot.querySelector("#home-updates");
   if (!slot) return;
+  if (prefs.notifyUpdates === false) return;
   const favs = serverState.favorites || [];
   if (favs.length === 0) return;
 
