@@ -22,6 +22,7 @@ const db = require("../data/db");
 const cache = require("./cache");
 // Importe la gestion des tâches asynchrones.
 const jobs = require("./jobs");
+const crypto = require("crypto");
 
 // Petit cache "stale-while-revalidate" pour les recherches (les sources distantes sont lentes).
 const searchCache = new Map();
@@ -36,8 +37,9 @@ const router = express.Router();
 const ROOT = path.join(__dirname, "..");
 // Détermine le dossier des téléchargements (CBZ).
 const DOWNLOADS_DIR = process.env.OPTIMANGA_DOWNLOADS_DIR || process.env.NOVELHUB_DOWNLOADS_DIR || path.join(ROOT, "downloads");
+const IMAGE_CACHE_DIR = path.join(DOWNLOADS_DIR, ".img-cache");
 // Liste des clés d'état utilisateur autorisées.
-const STATE_KEYS = ["favorites", "history", "progress"];
+const STATE_KEYS = ["favorites", "history", "progress", "collections"];
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -45,10 +47,44 @@ const STATE_KEYS = ["favorites", "history", "progress"];
 
 // Déclare la fonction qui garantit l'existence du dossier de téléchargements.
 function ensureDownloadsDir() {
-  // Crée le dossier s'il n'existe pas déjà.
   if (!fs.existsSync(DOWNLOADS_DIR)) fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
-// Ferme la fonction.
 }
+function ensureImageCacheDir() {
+  if (!fs.existsSync(IMAGE_CACHE_DIR)) fs.mkdirSync(IMAGE_CACHE_DIR, { recursive: true });
+}
+
+const metrics = { startedAt: Date.now(), requests: 0, errors: 0, byRoute: {}, bySource: {} };
+function observeMetric(bucket, key, ms, ok) {
+  if (!key) return;
+  const store = metrics[bucket];
+  const item = store[key] || (store[key] = { count: 0, errors: 0, avgMs: 0, maxMs: 0, lastMs: 0 });
+  item.count += 1;
+  if (!ok) item.errors += 1;
+  item.lastMs = ms;
+  item.maxMs = Math.max(item.maxMs, ms);
+  item.avgMs = Math.round(item.avgMs + (ms - item.avgMs) / item.count);
+}
+async function timed(bucket, key, fn) {
+  const t0 = Date.now();
+  try {
+    const v = await fn();
+    observeMetric(bucket, key, Date.now() - t0, true);
+    return v;
+  } catch (err) {
+    observeMetric(bucket, key, Date.now() - t0, false);
+    throw err;
+  }
+}
+router.use((req, res, next) => {
+  const t0 = Date.now();
+  metrics.requests += 1;
+  res.on("finish", () => {
+    const key = `${req.method} ${(req.route && req.route.path) || req.path || "unknown"}`;
+    observeMetric("byRoute", key, Date.now() - t0, res.statusCode < 500);
+    if (res.statusCode >= 500) metrics.errors += 1;
+  });
+  next();
+});
 
 // Déclare une borne de temps pour qu'une source bloquée ne gèle pas l'API.
 function withTimeout(promise, ms, label) {
@@ -73,22 +109,20 @@ async function searchSource(source, query, options) {
   const hit = searchCache.get(key);
   if (hit && (now - hit.at) < SEARCH_FRESH_MS) return hit.value;
 
+  const fetchFresh = () => timed("bySource", source.id, () =>
+    withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
+  ).then((value) => { searchCache.set(key, { at: Date.now(), value }); return value; });
+
   if (hit && (now - hit.at) < SEARCH_STALE_MS) {
-    // Stale-while-revalidate: renvoie vite l'ancien résultat, rafraîchit en arrière-plan.
     if (!inflightSearch.has(key)) {
-      const p = withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
-        .then((value) => { searchCache.set(key, { at: Date.now(), value }); return value; })
-        .catch(() => hit.value)
-        .finally(() => inflightSearch.delete(key));
+      const p = fetchFresh().catch(() => hit.value).finally(() => inflightSearch.delete(key));
       inflightSearch.set(key, p);
     }
     return hit.value;
   }
 
   if (inflightSearch.has(key)) return inflightSearch.get(key);
-  const p = withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
-    .then((value) => { searchCache.set(key, { at: Date.now(), value }); return value; })
-    .finally(() => inflightSearch.delete(key));
+  const p = fetchFresh().finally(() => inflightSearch.delete(key));
   inflightSearch.set(key, p);
   return p;
 }
@@ -238,19 +272,30 @@ router.get("/image", async (req, res, next) => {
 
     const auth = req.originalUrl || "";
     const cacheKey = `${url}|${images.vwtOf(auth) || ""}|${images.kOf(auth) || ""}`;
-    // Cherche l'image dans le cache.
+    // Cherche l'image dans le cache mémoire.
     const hit = imageCache.get(cacheKey);
-    // Ouvre un nouveau bloc de code.
     if (hit) {
-      // Retire l'ancienne position de l'image dans le cache.
       imageCache.delete(cacheKey);
-      // Replace l'image en tête du cache (ordre d'utilisation).
       imageCache.set(cacheKey, hit);
-      // Renseigne les en-têtes puis renvoie l'image mise en cache.
       res.set("Content-Type", hit.type).set("Cache-Control", IMAGE_CACHE_CONTROL).send(hit.buf);
-      // Termine la requête (la réponse a déjà été envoyée).
       return;
-    // Ferme le bloc conditionnel if.
+    }
+
+    // Cache disque (accélère les rechargements / redémarrages).
+    ensureImageCacheDir();
+    const diskName = crypto.createHash("sha1").update(cacheKey).digest("hex");
+    const diskPath = path.join(IMAGE_CACHE_DIR, diskName);
+    const metaPath = diskPath + ".json";
+    if (fs.existsSync(diskPath) && fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+        const buf = fs.readFileSync(diskPath);
+        if (buf.length) {
+          imageCachePut(cacheKey, { buf, type: meta.type || "image/jpeg", bytes: buf.length });
+          res.set("Content-Type", meta.type || "image/jpeg").set("Cache-Control", IMAGE_CACHE_CONTROL).send(buf);
+          return;
+        }
+      } catch {}
     }
 
     // Attend un emplacement de téléchargement d'image.
@@ -284,8 +329,14 @@ router.get("/image", async (req, res, next) => {
       const buf = images.decodePage(Buffer.from(await upstream.arrayBuffer()), images.kOf(auth));
       // Rejette une image trop volumineuse.
       if (buf.length > IMAGE_MAX_SIZE) throw httpError(502, "Image trop volumineuse");
-      // Place l'image téléchargée dans le cache.
+      // Place l'image téléchargée dans le cache (mémoire + disque).
       imageCachePut(cacheKey, { buf, type, bytes: buf.length });
+      try {
+        ensureImageCacheDir();
+        const diskName = crypto.createHash("sha1").update(cacheKey).digest("hex");
+        fs.writeFileSync(path.join(IMAGE_CACHE_DIR, diskName), buf);
+        fs.writeFileSync(path.join(IMAGE_CACHE_DIR, diskName + ".json"), JSON.stringify({ type, ts: Date.now() }));
+      } catch {}
       // Renseigne les en-têtes puis renvoie l'image.
       res.set("Content-Type", type).set("Cache-Control", IMAGE_CACHE_CONTROL).send(buf);
     // Ferme le bloc try puis ouvre le bloc finally.
@@ -307,11 +358,63 @@ router.get("/image", async (req, res, next) => {
 // Santé / statistiques
 // ---------------------------------------------------------------------------
 
-// Définit la route GET /health de contrôle de santé.
 router.get("/health", (req, res) => {
-  // Renvoie l'état de santé du serveur.
   res.json({ ok: true, uptime: process.uptime(), time: new Date().toISOString() });
-// Ferme la fonction fléchée (callback) et l'appel associé.
+});
+
+router.get("/metrics", (req, res) => {
+  res.json({
+    uptime: process.uptime(),
+    requests: metrics.requests,
+    errors: metrics.errors,
+    byRoute: metrics.byRoute,
+    bySource: metrics.bySource,
+    cache: { searchEntries: searchCache.size, inflight: inflightSearch.size },
+    jobs: jobs.list().slice(0, 10),
+  });
+});
+
+router.get("/jobs", (req, res) => {
+  res.json({ jobs: jobs.list() });
+});
+
+router.post("/jobs/:id/cancel", (req, res, next) => {
+  try {
+    const job = jobs.cancel(req.params.id);
+    if (!job) throw httpError(404, "Tâche introuvable");
+    res.json(job);
+  } catch (err) { next(err); }
+});
+
+// Nouveautés pour les favoris (compare le nombre de chapitres connus).
+router.get("/updates", async (req, res, next) => {
+  try {
+    const favorites = Array.isArray(db.get("favorites")) ? db.get("favorites") : [];
+    const limit = Math.min(30, Math.max(1, Number(req.query.limit) || 12));
+    const targets = favorites.slice(0, limit);
+    const checks = await Promise.allSettled(targets.map(async (fav) => {
+      const source = registry.get(String(fav.sourceId));
+      const info = await mangaInfo(source, fav.mangaId);
+      const latest = Number(info?.chapterCount || (info?.chapters || []).length || 0);
+      const seen = Number(fav?.seenChapterCount ?? fav?.chapterCount ?? 0);
+      return {
+        sourceId: fav.sourceId,
+        mangaId: fav.mangaId,
+        title: info?.title || fav.title,
+        cover: info?.cover || fav.cover,
+        latestChapterCount: latest,
+        seenChapterCount: seen,
+        hasUpdate: latest > seen,
+        delta: Math.max(0, latest - seen),
+      };
+    }));
+    const updates = checks
+      .filter((r) => r.status === "fulfilled")
+      .map((r) => r.value)
+      .filter((u) => u.hasUpdate)
+      .sort((a,b) => b.delta - a.delta);
+    res.json({ count: updates.length, updates });
+  } catch (err) { next(err); }
 });
 
 // Définit la route GET /stats des statistiques.
