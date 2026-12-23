@@ -141,6 +141,7 @@ loadServerState()
   .catch((err) => console.error("Chargement de l'état serveur impossible :", err))
   .finally(() => {
     applyTheme();
+    bindOfflineBanner();
     startRouting();
     registerServiceWorker();
   });
@@ -151,3 +152,13 @@ function registerServiceWorker() {
     navigator.serviceWorker.register("/sw.js").catch((err) => console.warn("[sw] enregistrement impossible", err));
   });
 }
+
+function bindOfflineBanner() {
+  const banner = document.getElementById("offline-banner");
+  if (!banner) return;
+  const sync = () => { banner.hidden = navigator.onLine !== false; };
+  window.addEventListener("online", sync);
+  window.addEventListener("offline", sync);
+  sync();
+}
+
