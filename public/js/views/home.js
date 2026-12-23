@@ -37,23 +37,24 @@ export function renderHome({ viewRoot }) {
       </div>
       <div class="home-hero-inner">
         <span class="home-kicker home-rise" style="--d:0ms">
-          ${icon("sparkle", 13)} Anime · Manga · Premium
+          ${icon("sparkle", 13)} Ta liseuse anime & manga
         </span>
         <h1 class="home-title home-rise" style="--d:70ms">
-          Plonge dans ton <span class="home-grad">univers</span> premium
+          Plonge dans ton <span class="home-grad">univers</span> manga & anime
         </h1>
         <p class="home-sub home-rise" style="--d:140ms">
-          Catalogue multi-sources, lecteur immersif, export CBZ et suivi synchronisé.
-          Découvre les mangas du moment et les animes en VF, en toute légalité.
+          Un espace de lecture premium pour découvrir, suivre et savourer tes séries.
+          Catalogue multi-sources, lecteur immersif, export CBZ et progression synchronisée.
         </p>
         <div class="home-cta home-rise" style="--d:210ms">
           <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("search", 17)} Explorer le catalogue</a>
           <a class="btn btn-lg" href="#/catalogue?source=animesama">${icon("play", 15)} Anime VF</a>
+          <a class="btn btn-ghost btn-lg home-cta-ghost" href="#/favorites">${icon("heart", 15)} Mes favoris</a>
         </div>
         <div class="home-stats home-rise" id="home-stats" style="--d:280ms">
-          <div class="home-stat"><span class="skeleton" style="height:22px;width:42px;border-radius:6px"></span></div>
-          <div class="home-stat"><span class="skeleton" style="height:22px;width:52px;border-radius:6px"></span></div>
-          <div class="home-stat"><span class="skeleton" style="height:22px;width:46px;border-radius:6px"></span></div>
+          <div class="home-stat"><strong>…</strong><span>Sources</span></div>
+          <div class="home-stat"><strong>…</strong><span>Mangas</span></div>
+          <div class="home-stat"><strong>…</strong><span>À découvrir</span></div>
         </div>
       </div>
     </section>
