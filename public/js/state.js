@@ -10,14 +10,26 @@ const PREFS_KEY = "optimanga:prefs";
 export const defaults = {
   // Le thème par défaut est sombre.
   theme: "dark",
+  // Couleur d'accentuation de l'interface.
+  accent: "champagne",
+  // Densité d'affichage (comfortable | compact).
+  density: "comfortable",
+  // Taille de police globale en pourcentage.
+  fontScale: 100,
+  // Réduction des animations (auto | on | off).
+  reduceMotion: "auto",
   // On regroupe les préférences liées au lecteur.
   reader: {
-    // Mode d'affichage par défaut : page par page (paged | strip).
-    mode: "paged", // paged | strip
+    // Mode d'affichage par défaut : page par page (paged | strip | double).
+    mode: "paged", // paged | strip | double
     // Qualité d'image par défaut (full | dataSaver).
     quality: "full", // full | dataSaver
     // Contraste par défaut (dark | light | sepia).
     contrast: "dark", // dark | light | sepia
+    // Ajustement des pages (width | height | contain).
+    fit: "width",
+    // Zoom du lecteur en pourcentage.
+    zoom: 100,
   // On referme l'objet des préférences du lecteur.
   },
 // On referme l'objet des valeurs par défaut.
@@ -40,6 +52,10 @@ function loadPrefs() {
     return {
       // On reprend le thème sauvegardé ou la valeur par défaut.
       theme: parsed.theme || defaults.theme,
+      accent: parsed.accent || defaults.accent,
+      density: parsed.density || defaults.density,
+      fontScale: Number(parsed.fontScale) || defaults.fontScale,
+      reduceMotion: parsed.reduceMotion || defaults.reduceMotion,
       // On fusionne les préférences du lecteur avec les valeurs par défaut.
       reader: { ...defaults.reader, ...(parsed.reader || {}) },
     // On referme l'objet renvoyé.
@@ -84,6 +100,8 @@ export const serverState = {
   history: [],
   // Le dictionnaire des progressions de lecture, initialement vide.
   progress: {},
+  // Collections personnalisées (ex: À lire, En cours, Terminé).
+  collections: [],
   // Un indicateur précisant si l'état a déjà été chargé.
   _loaded: false,
 // On referme l'objet serverState.
@@ -104,6 +122,8 @@ export async function loadServerState() {
     serverState.history = (data.history || []).map(normalizeHistory);
     // On reprend la progression fournie, ou un objet vide.
     serverState.progress = data.progress || {};
+    // Collections personnalisées.
+    serverState.collections = normalizeCollections(data.collections || []);
   // On intercepte une éventuelle erreur de chargement.
   } catch (err) {
     // On signale l'échec dans la console sans bloquer l'application.
@@ -133,6 +153,8 @@ export function scheduleSync() {
         history: serverState.history,
         // On transmet la progression courante.
         progress: serverState.progress,
+        // On transmet les collections personnalisées.
+        collections: serverState.collections,
       // On referme l'objet envoyé.
       })
       // En cas d'échec, on journalise un avertissement.
@@ -152,6 +174,8 @@ export async function resetServerState() {
   serverState.history = [];
   // On vide localement la progression.
   serverState.progress = {};
+  // On réinitialise les collections par défaut.
+  serverState.collections = defaultCollections();
   // On planifie la synchronisation de cet état vidé.
   scheduleSync();
 // On referme la fonction resetServerState.
@@ -179,6 +203,88 @@ function normalizeHistory(h) {
   return out;
 // On referme la fonction normalizeHistory.
 }
+
+export function defaultCollections() {
+  return [
+    { id: "to-read", name: "À lire", items: [] },
+    { id: "reading", name: "En cours", items: [] },
+    { id: "done", name: "Terminé", items: [] },
+  ];
+}
+
+function normalizeCollections(list) {
+  const base = defaultCollections();
+  const byId = new Map(base.map((c) => [c.id, c]));
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c || !c.id) continue;
+    const existing = byId.get(c.id);
+    const norm = { id: String(c.id), name: String(c.name || existing?.name || "Collection"), items: Array.isArray(c.items) ? c.items.map(normalizeFavorite) : [] };
+    byId.set(norm.id, norm);
+  }
+  return Array.from(byId.values());
+}
+
+export function ensureCollections() {
+  if (!Array.isArray(serverState.collections) || !serverState.collections.length) {
+    serverState.collections = defaultCollections();
+  }
+  return serverState.collections;
+}
+
+export function addToCollection(collectionId, manga) {
+  ensureCollections();
+  const col = serverState.collections.find((c) => c.id === collectionId);
+  if (!col) return { added: false };
+  const exists = col.items.some((f) => f.sourceId === manga.sourceId && f.mangaId === manga.id);
+  if (exists) return { added: false, already: true };
+  // retire des autres collections pour éviter les doublons
+  serverState.collections.forEach((c) => {
+    c.items = c.items.filter((f) => !(f.sourceId === manga.sourceId && f.mangaId === manga.id));
+  });
+  col.items.unshift({
+    sourceId: manga.sourceId,
+    sourceName: manga.sourceName,
+    mangaId: manga.id,
+    title: manga.title,
+    author: manga.author,
+    cover: manga.cover,
+    genre: manga.genre,
+    rating: manga.rating,
+    status: manga.status,
+    chapterCount: manga.chapterCount,
+    addedAt: new Date().toISOString(),
+  });
+  scheduleSync();
+  return { added: true };
+}
+
+export function removeFromCollection(collectionId, sourceId, mangaId) {
+  ensureCollections();
+  const col = serverState.collections.find((c) => c.id === collectionId);
+  if (!col) return;
+  col.items = col.items.filter((f) => !(f.sourceId === sourceId && f.mangaId === mangaId));
+  scheduleSync();
+}
+
+export function collectionOf(sourceId, mangaId) {
+  ensureCollections();
+  return serverState.collections.find((c) => c.items.some((f) => f.sourceId === sourceId && f.mangaId === mangaId)) || null;
+}
+
+export function markFavoriteSeen(sourceId, mangaId, chapterCount) {
+  const fav = serverState.favorites.find((f) => f.sourceId === sourceId && f.mangaId === mangaId);
+  if (!fav) return;
+  fav.seenChapterCount = Number(chapterCount) || 0;
+  fav.seenAt = new Date().toISOString();
+  scheduleSync();
+}
+
+export function favoriteHasUpdates(fav, latestChapterCount) {
+  const latest = Number(latestChapterCount) || 0;
+  const seen = Number(fav?.seenChapterCount ?? fav?.chapterCount ?? 0) || 0;
+  return latest > seen;
+}
+
 
 // ---- Favoris --------------------------------------------------------------
 
