@@ -136,17 +136,18 @@ if (sidebar) sidebar.addEventListener("click", (e) => {
 });
 
 // ---- Démarrage
-// On active le repli des couvertures avant le premier rendu.
 installCoverFallback();
-// On lance le chargement de l'état serveur.
 loadServerState()
-  // En cas d'échec, on journalise l'erreur dans la console.
   .catch((err) => console.error("Chargement de l'état serveur impossible :", err))
-  // Quoi qu'il arrive, on applique le thème puis on démarre le routeur.
   .finally(() => {
-    // On applique le thème choisi par l'utilisateur.
     applyTheme();
-    // On démarre la gestion des routes.
     startRouting();
-  // On referme la fonction finally.
+    registerServiceWorker();
   });
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch((err) => console.warn("[sw] enregistrement impossible", err));
+  });
+}
