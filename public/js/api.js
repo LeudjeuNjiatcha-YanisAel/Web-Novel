@@ -15,44 +15,82 @@ export class ApiError extends Error {
 // On referme la classe ApiError.
 }
 
+// Cache mémoire léger pour accélérer la navigation (les API sources peuvent être lentes).
+const _cache = new Map();
+const _inflight = new Map();
+const TTL_MS = 90_000;
+
+function _clone(v) {
+  if (v == null) return v;
+  try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); }
+}
+
+function _ttlFor(url) {
+  if (url.includes("/api/genres") || url.includes("/api/extensions")) return 5 * 60_000;
+  if (url.includes("/api/stats")) return 60_000;
+  if (url.includes("/api/search")) return 90_000;
+  if (url.includes("/api/manga") || url.includes("/api/chapters")) return 120_000;
+  return TTL_MS;
+}
+
 // On déclare la fonction utilitaire qui exécute les requêtes réseau.
 async function request(url, options = {}) {
-  // On envoie la requête HTTP et on attend la réponse.
-  const res = await fetch(url, {
-    // On définit les en-têtes en fusionnant le type JSON et ceux fournis.
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    // On ajoute ou on écrase avec les autres options fournies.
-    ...options,
-  // On referme la configuration passée à fetch.
-  });
+  const method = String(options.method || "GET").toUpperCase();
+  const useCache = method === "GET" && !options.noCache && !options.signal;
+  const key = String(url);
 
-  // On prépare une variable qui accueillera les données JSON.
-  let data = null;
-  // On lit le corps de la réponse sous forme de texte brut.
-  const text = await res.text();
-  // On traite le corps uniquement s'il n'est pas vide.
-  if (text) {
-    // On tente de convertir le texte reçu en objet JSON.
-    try {
-      // On analyse le JSON et on stocke le résultat dans data.
-      data = JSON.parse(text);
-    // On intercepte une éventuelle erreur de conversion JSON.
-    } catch {
-      // En cas d'échec, on laisse les données à null.
-      data = null;
-    // On referme le bloc catch.
+  if (useCache) {
+    const hit = _cache.get(key);
+    if (hit && hit.exp > Date.now()) return _clone(hit.data);
+    if (_inflight.has(key)) return _clone(await _inflight.get(key));
+  }
+
+  const run = (async () => {
+    // On envoie la requête HTTP et on attend la réponse.
+    const res = await fetch(url, {
+      // On définit les en-têtes en fusionnant le type JSON et ceux fournis.
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      // On ajoute ou on écrase avec les autres options fournies.
+      ...options,
+    // On referme la configuration passée à fetch.
+    });
+
+    // On prépare une variable qui accueillera les données JSON.
+    let data = null;
+    // On lit le corps de la réponse sous forme de texte brut.
+    const text = await res.text();
+    // On traite le corps uniquement s'il n'est pas vide.
+    if (text) {
+      // On tente de convertir le texte reçu en objet JSON.
+      try {
+        // On analyse le JSON et on stocke le résultat dans data.
+        data = JSON.parse(text);
+      // On intercepte une éventuelle erreur de conversion JSON.
+      } catch {
+        // En cas d'échec, on laisse les données à null.
+        data = null;
+      // On referme le bloc catch.
+      }
+    // On referme le test de présence du texte.
     }
-  // On referme le test de présence du texte.
-  }
 
-  // On vérifie si la réponse HTTP signale une erreur.
-  if (!res.ok) {
-    // On lève une ApiError avec le message du serveur ou un message par défaut.
-    throw new ApiError(data?.error || `Erreur ${res.status}`, res.status);
-  // On referme le test d'erreur HTTP.
+    // On vérifie si la réponse HTTP signale une erreur.
+    if (!res.ok) {
+      // On lève une ApiError avec le message du serveur ou un message par défaut.
+      throw new ApiError(data?.error || `Erreur ${res.status}`, res.status);
+    // On referme le test d'erreur HTTP.
+    }
+
+    if (useCache) _cache.set(key, { exp: Date.now() + _ttlFor(key), data });
+    // On renvoie les données analysées à l'appelant.
+    return data;
+  })();
+
+  if (useCache) {
+    _inflight.set(key, run);
+    try { return _clone(await run); } finally { _inflight.delete(key); }
   }
-  // On renvoie les données analysées à l'appelant.
-  return data;
+  return run;
 // On referme la fonction request.
 }
 
