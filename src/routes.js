@@ -765,143 +765,63 @@ router.post("/sources/:sourceId/mangas/:mangaId/download", async (req, res, next
     // Rejette si la plage ne contient aucun chapitre.
     if (!chapters.length) throw httpError(400, "Aucun chapitre dans cette plage");
 
-    // Crée une tâche asynchrone pour l'export CBZ.
-    const job = jobs.create({ type: "cbz", title: info.title });
-    // Initialise le total de la tâche.
-    jobs.update(job.id, { total: chapters.length, message: "Récupération des chapitres…" });
+    const job = jobs.create({
+      type: "cbz",
+      title: info.title,
+      total: chapters.length,
+      run: async () => {
+        const tmpRoot = path.join(DOWNLOADS_DIR, `.tmp-${job.id}`);
+        let downloaded = 0;
+        let skipped = 0;
+        try {
+          fs.mkdirSync(tmpRoot, { recursive: true });
+          for (let i = 0; i < chapters.length; i++) {
+            const current = jobs.get(job.id);
+            if (current?.cancelRequested) throw httpError(499, "Export annulé");
+            const meta = chapters[i];
+            jobs.update(job.id, { progress: downloaded + skipped, message: `Chapitre ${i + 1} / ${chapters.length} : ${meta.title || meta.order}` });
+            if (meta.externalUrl) { skipped++; continue; }
+            let pages;
+            try { pages = await chapterPages(source, mangaId, meta.id); } catch { skipped++; continue; }
+            if (!pages.pages || !pages.pages.length) { skipped++; continue; }
+            await downloadChapter({ ...meta, pages: pages.pages }, tmpRoot, { concurrency: 3 });
+            downloaded++;
+          }
 
-    // Démarre le traitement asynchrone de téléchargement et d'empaquetage.
-    (async () => {
-      // Définit un dossier temporaire propre à la tâche.
-      const tmpRoot = path.join(DOWNLOADS_DIR, `.tmp-${job.id}`);
-      // Compteur de chapitres téléchargés.
-      let downloaded = 0;
-      // Compteur de chapitres ignorés.
-      let skipped = 0;
-      // Ouvre un nouveau bloc de code.
-      try {
-        // Crée le dossier temporaire.
-        fs.mkdirSync(tmpRoot, { recursive: true });
-        // Parcourt chaque chapitre à télécharger.
-        for (let i = 0; i < chapters.length; i++) {
-          // Récupère le chapitre courant.
-          const meta = chapters[i];
-          // Met à jour la progression de la tâche.
-          jobs.update(job.id, { progress: downloaded + skipped, message: `Chapitre ${i + 1} / ${chapters.length} : ${meta.title || meta.order}` });
-          // Détecte un chapitre hébergé en externe.
-          if (meta.externalUrl) {
-            // Incrémente le nombre de chapitres ignorés.
-            skipped++;
-            // Passe au chapitre suivant de la boucle.
-            continue;
-          // Ferme le bloc conditionnel if.
-          }
-          // Variable destinée à contenir les pages du chapitre.
-          let pages;
-          // Ouvre un nouveau bloc de code.
-          try {
-            // Récupère les pages du chapitre courant.
-            pages = await chapterPages(source, mangaId, meta.id);
-          // Ferme le bloc try puis ouvre le bloc catch (sans variable).
-          } catch {
-            // Incrémente le nombre de chapitres ignorés.
-            skipped++;
-            // Passe au chapitre suivant de la boucle.
-            continue;
-          // Ferme le bloc catch.
-          }
-          // Ignore le chapitre s'il n'a aucune page.
-          if (!pages.pages || !pages.pages.length) {
-            // Incrémente le nombre de chapitres ignorés.
-            skipped++;
-            // Passe au chapitre suivant de la boucle.
-            continue;
-          // Ferme le bloc conditionnel if.
-          }
-          // Télécharge les images du chapitre dans le dossier temporaire.
-          await downloadChapter({ ...meta, pages: pages.pages }, tmpRoot, { concurrency: 3 });
-          // Incrémente le nombre de chapitres téléchargés.
-          downloaded++;
-        // Ferme la boucle for.
+          if (jobs.get(job.id)?.cancelRequested) throw httpError(499, "Export annulé");
+          if (!downloaded) throw httpError(400, "Aucun chapitre hébergé dans cette plage (liens externes uniquement).");
+
+          jobs.update(job.id, { message: "Empaquetage du CBZ…" });
+          const buffer = buildCbz(tmpRoot);
+          ensureDownloadsDir();
+          const filename = `${slugify(info.title)}-${source.id}-${Date.now().toString(36)}.cbz`;
+          fs.writeFileSync(path.join(DOWNLOADS_DIR, filename), buffer);
+
+          const entry = {
+            id: `lib_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            title: info.title,
+            author: info.author,
+            cover: info.cover,
+            sourceId: source.id,
+            sourceName: source.name,
+            mangaId,
+            filename,
+            chapterCount: downloaded,
+            skipped,
+            range: [fromN, toN],
+            size: buffer.length,
+            downloadedAt: new Date().toISOString(),
+          };
+
+          db.update("library", (list) => [entry, ...list.filter((e) => e.filename !== filename)]);
+          db.update("stats", (s) => ({ ...s, downloads: (s.downloads || 0) + 1 }));
+          jobs.update(job.id, { progress: chapters.length, message: skipped ? `Terminé (${skipped} chapitre(s) externe(s) ignoré(s))` : "Terminé" });
+          return { ...entry, url: `/files/${filename}` };
+        } finally {
+          fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
-
-        // Rejette si aucun chapitre hébergé n'a pu être téléchargé.
-        if (!downloaded) throw httpError(400, "Aucun chapitre hébergé dans cette plage (liens externes uniquement).");
-
-        // Signale l'étape d'empaquetage CBZ.
-        jobs.update(job.id, { message: "Empaquetage du CBZ…" });
-        // Construit l'archive CBZ à partir du dossier temporaire.
-        const buffer = buildCbz(tmpRoot);
-
-        // S'assure que le dossier de téléchargements existe.
-        ensureDownloadsDir();
-        // Construit un nom de fichier CBZ unique.
-        const filename = `${slugify(info.title)}-${source.id}-${Date.now().toString(36)}.cbz`;
-        // Écrit l'archive CBZ sur le disque.
-        fs.writeFileSync(path.join(DOWNLOADS_DIR, filename), buffer);
-
-        // Construit l'entrée de bibliothèque du CBZ généré.
-        const entry = {
-          // Définit la propriété « id » de l'objet.
-          id: `lib_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          // Définit la propriété « title » de l'objet.
-          title: info.title,
-          // Définit la propriété « author » de l'objet.
-          author: info.author,
-          // Définit la propriété « cover » de l'objet.
-          cover: info.cover,
-          // Définit la propriété « sourceId » de l'objet.
-          sourceId: source.id,
-          // Définit la propriété « sourceName » de l'objet.
-          sourceName: source.name,
-          // Utilise la variable « mangaId » comme propriété raccourcie.
-          mangaId,
-          // Utilise la variable « filename » comme propriété raccourcie.
-          filename,
-          // Définit la propriété « chapterCount » de l'objet.
-          chapterCount: downloaded,
-          // Utilise la variable « skipped » comme propriété raccourcie.
-          skipped,
-          // Définit la propriété « range » de l'objet.
-          range: [fromN, toN],
-          // Définit la propriété « size » de l'objet.
-          size: buffer.length,
-          // Définit la propriété « downloadedAt » de l'objet.
-          downloadedAt: new Date().toISOString(),
-        // Ferme le bloc (objet ou littéral).
-        };
-
-        // Ajoute l'entrée en tête de la bibliothèque.
-        db.update("library", (list) => [entry, ...list.filter((e) => e.filename !== filename)]);
-        // Incrémente le compteur de téléchargements.
-        db.update("stats", (s) => ({ ...s, downloads: (s.downloads || 0) + 1 }));
-
-        // Met à jour la tâche avec le résultat final.
-        jobs.update(job.id, {
-          // Marque la tâche comme terminée.
-          status: "done",
-          // Fixe la progression à la fin.
-          progress: chapters.length,
-          // Construit le message de fin selon les chapitres ignorés.
-          message: skipped ? `Terminé (${skipped} chapitre(s) externe(s) ignoré(s))` : "Terminé",
-          // Fournit le résultat et l'URL du fichier.
-          result: { ...entry, url: `/files/${filename}` },
-        // Ferme le bloc (callback) et l'appel associé.
-        });
-      // Ferme le bloc try puis ouvre le bloc catch (erreur).
-      } catch (err) {
-        // Journalise l'échec du téléchargement.
-        console.error("[download] échec :", err.message);
-        // Marque la tâche en erreur.
-        jobs.update(job.id, { status: "error", message: err.message, error: err.message });
-      // Ferme le bloc catch puis ouvre le bloc finally.
-      } finally {
-        // Supprime le dossier temporaire.
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
-      // Ferme le bloc finally.
-      }
-    // Ferme la fonction fléchée puis l'exécute immédiatement (IIFE).
-    })();
+      },
+    });
 
     // Répond 202 avec l'identifiant de la tâche.
     res.status(202).json({ jobId: job.id });
