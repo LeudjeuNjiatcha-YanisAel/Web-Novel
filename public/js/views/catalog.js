@@ -18,18 +18,26 @@ const PAGE_SIZE = 24;
 // Marge de préchargement du défilement infini, en pixels.
 const SENTINEL_MARGIN = 600; // px de préchargement avant la fin de la grille
 
+const FILTERS_KEY = "optimanga:catalog-filters";
+function loadSavedFilters() {
+  try { return JSON.parse(localStorage.getItem(FILTERS_KEY) || "{}") || {}; } catch { return {}; }
+}
+function persistFilters() {
+  try { localStorage.setItem(FILTERS_KEY, JSON.stringify(filters)); } catch {}
+}
+const saved = loadSavedFilters();
 // Objet regroupant l'état des filtres de recherche.
 const filters = {
-  // Terme de recherche textuelle.
   q: "",
-  // Source sélectionnée (« all » = toutes).
   source: "all",
-  // Genre sélectionné (« all » = tous).
   genre: "all",
-  // Statut de publication sélectionné.
   status: "all",
-  // Critère de tri des résultats.
   sort: "relevance",
+  lang: saved.lang || "all",
+  yearMin: saved.yearMin || "",
+  yearMax: saved.yearMax || "",
+  minChapters: saved.minChapters || "",
+  ...(["source","genre","status","sort","q"].reduce((a,k)=> (saved[k]!=null&&(a[k]=saved[k]),a),{})),
 };
 
 // Cache mémoire des sources (extensions) disponibles.
@@ -50,7 +58,6 @@ export function renderCatalog({ params, viewRoot }) {
   // Applique le paramètre de recherche « q » de l'URL si présent.
   if (queryParams.has("q")) filters.q = queryParams.get("q");
 
-  // Injecte le squelette HTML de la page (gabarit multiligne, non commenté à l'intérieur).
   viewRoot.innerHTML = `
     <header class="page-head">
       <span class="eyebrow">Explorer</span>
@@ -59,7 +66,6 @@ export function renderCatalog({ params, viewRoot }) {
     </header>
 
     <div id="shelf-slot"></div>
-
     <div id="continue-slot"></div>
 
     <div class="search-panel">
@@ -93,6 +99,36 @@ export function renderCatalog({ params, viewRoot }) {
       </select>
     </div>
 
+    <div class="advanced-filters" id="advanced-filters">
+      <div class="field-wrap">
+        <label for="cat-lang">Langue</label>
+        <select id="cat-lang" class="select">
+          <option value="all">Toutes</option>
+          <option value="fr">Français</option>
+          <option value="en">Anglais</option>
+          <option value="ja">Japonais</option>
+          <option value="ko">Coréen</option>
+          <option value="zh">Chinois</option>
+        </select>
+      </div>
+      <div class="field-wrap">
+        <label for="cat-year-min">Année min</label>
+        <input id="cat-year-min" class="field" type="number" min="1950" max="2030" placeholder="1990" />
+      </div>
+      <div class="field-wrap">
+        <label for="cat-year-max">Année max</label>
+        <input id="cat-year-max" class="field" type="number" min="1950" max="2030" placeholder="2026" />
+      </div>
+      <div class="field-wrap">
+        <label for="cat-min-chapters">Chapitres min.</label>
+        <input id="cat-min-chapters" class="field" type="number" min="0" placeholder="10" />
+      </div>
+      <div class="filter-actions">
+        <button id="cat-reset" class="btn btn-ghost" type="button">${icon("close", 14)} Réinitialiser</button>
+      </div>
+    </div>
+    <div class="active-filters" id="active-filters"></div>
+
     <div class="result-meta"><span class="count"></span></div>
     <div id="cat-grid" class="grid"></div>
     <div class="load-wrap" id="cat-sentinel" style="display:none" aria-hidden="true">
@@ -108,6 +144,12 @@ export function renderCatalog({ params, viewRoot }) {
   const statusSelect = viewRoot.querySelector("#cat-status");
   // Récupère le menu déroulant du tri.
   const sortSelect = viewRoot.querySelector("#cat-sort");
+  const langSelect = viewRoot.querySelector("#cat-lang");
+  const yearMinInput = viewRoot.querySelector("#cat-year-min");
+  const yearMaxInput = viewRoot.querySelector("#cat-year-max");
+  const minChaptersInput = viewRoot.querySelector("#cat-min-chapters");
+  const resetBtn = viewRoot.querySelector("#cat-reset");
+  const activeFiltersHost = viewRoot.querySelector("#active-filters");
   // Récupère la zone d'accueil des puces de genres.
   const genresHost = viewRoot.querySelector("#cat-genres");
   // Récupère la grille des résultats.
@@ -128,6 +170,7 @@ export function renderCatalog({ params, viewRoot }) {
   // Nombre de cartes déjà injectées, pour n'ajouter que les nouvelles au défilement.
   let renderedCount = 0;
   let seq = 0; // numéro de séquence : invalide les réponses d'une recherche remplacée
+  let activeController = null;
 
   // ---- Défilement infini : le sentinelle observe la fin de la grille -------
   // Crée un observateur qui déclenche le chargement quand la sentinelle devient visible.
@@ -165,100 +208,118 @@ export function renderCatalog({ params, viewRoot }) {
 
   // Construit les puces de genres cliquables.
   function renderGenres() {
-    // Prépare la liste « tous genres » + les genres du cache.
     const genres = ["all", ...genresCache];
-    // Injecte les puces générées dans la zone des genres.
     genresHost.innerHTML = genres
-      // Transforme chaque genre en bouton de puce HTML.
       .map((g) => `<button class="chip ${filters.genre === g ? "active" : ""}" data-genre="${escapeHtml(g)}">${g === "all" ? "Tous genres" : escapeHtml(g)}</button>`)
-      // Concatène les puces en une seule chaîne.
       .join("");
-    // Pour chaque puce créée, on attache un écouteur de clic.
     genresHost.querySelectorAll(".chip").forEach((chip) => {
-      // Gère la sélection d'un genre.
       chip.addEventListener("click", () => {
-        // Met à jour le filtre de genre.
         filters.genre = chip.dataset.genre;
-        // Redessine les puces pour refléter la sélection.
         renderGenres();
-        // Relance la recherche.
-        runSearch();
+        onFiltersChanged(true);
       });
     });
   }
 
   // Restaure l'état précédent si on revient sur la vue
-  // Pré-remplit le champ de recherche avec la valeur mémorisée.
   qInput.value = filters.q;
-  // Pré-sélectionne le statut mémorisé.
   statusSelect.value = filters.status;
-  // Pré-sélectionne le tri mémorisé.
   sortSelect.value = filters.sort;
+  langSelect.value = filters.lang || "all";
+  yearMinInput.value = filters.yearMin || "";
+  yearMaxInput.value = filters.yearMax || "";
+  minChaptersInput.value = filters.minChapters || "";
+
+  function renderActiveFilters() {
+    const pills = [];
+    if (filters.q) pills.push(["Recherche", `"${filters.q}"`]);
+    if (filters.genre && filters.genre !== "all") pills.push(["Genre", filters.genre]);
+    if (filters.status && filters.status !== "all") pills.push(["Statut", filters.status]);
+    if (filters.lang && filters.lang !== "all") pills.push(["Langue", filters.lang.toUpperCase()]);
+    if (filters.yearMin) pills.push(["Année min", filters.yearMin]);
+    if (filters.yearMax) pills.push(["Année max", filters.yearMax]);
+    if (filters.minChapters) pills.push(["Chapitres", `>= ${filters.minChapters}`]);
+    if (filters.source && filters.source !== "all") {
+      const src = sourcesCache.find((s) => s.id === filters.source);
+      pills.push(["Source", src?.name || filters.source]);
+    }
+    activeFiltersHost.innerHTML = pills.length
+      ? pills.map(([k,v]) => `<span class="filter-pill"><strong>${escapeHtml(k)}</strong> ${escapeHtml(String(v))}</span>`).join("")
+      : `<span class="muted" style="font-size:.78rem">Aucun filtre avancé actif.</span>`;
+  }
+
+  function onFiltersChanged(reset = true) {
+    persistFilters();
+    renderActiveFilters();
+    runSearch(reset);
+  }
 
   // Applique la recherche pendant la saisie, avec un délai anti-rebond.
   qInput.addEventListener("input", () => {
-    // Met à jour le filtre avec la valeur saisie.
     filters.q = qInput.value;
-    // Annule le minuteur précédent.
     clearTimeout(qInput._t);
-    // Relance la recherche 320 ms après la dernière frappe.
-    qInput._t = setTimeout(runSearch, 320);
+    qInput._t = setTimeout(() => onFiltersChanged(true), 320);
   });
-  // Gère la touche Entrée dans le champ de recherche.
   qInput.addEventListener("keydown", (e) => {
-    // Si l'utilisateur appuie sur Entrée…
     if (e.key === "Enter") {
-      // …annule le minuteur anti-rebond.
       clearTimeout(qInput._t);
-      // Force le filtre à la valeur saisie.
       filters.q = qInput.value;
-      // Relance la recherche immédiatement.
-      runSearch();
+      onFiltersChanged(true);
     }
   });
-  // Bouton « Rechercher » : relance la recherche.
   viewRoot.querySelector("#cat-submit").addEventListener("click", () => {
-    // Récupère la valeur saisie.
     filters.q = qInput.value;
-    // Lance la recherche.
-    runSearch();
+    onFiltersChanged(true);
   });
-  // Change la source et relance la recherche.
-  sourceSelect.addEventListener("change", () => {
-    // Met à jour le filtre de source.
-    filters.source = sourceSelect.value;
-    // Relance la recherche.
-    runSearch();
+  sourceSelect.addEventListener("change", () => { filters.source = sourceSelect.value; onFiltersChanged(true); });
+  statusSelect.addEventListener("change", () => { filters.status = statusSelect.value; onFiltersChanged(true); });
+  sortSelect.addEventListener("change", () => { filters.sort = sortSelect.value; onFiltersChanged(true); });
+  langSelect.addEventListener("change", () => { filters.lang = langSelect.value; onFiltersChanged(true); });
+
+  const onNum = () => {
+    filters.yearMin = yearMinInput.value.trim();
+    filters.yearMax = yearMaxInput.value.trim();
+    filters.minChapters = minChaptersInput.value.trim();
+    clearTimeout(yearMinInput._t);
+    yearMinInput._t = setTimeout(() => onFiltersChanged(true), 350);
+  };
+  yearMinInput.addEventListener("input", onNum);
+  yearMaxInput.addEventListener("input", onNum);
+  minChaptersInput.addEventListener("input", onNum);
+
+  resetBtn.addEventListener("click", () => {
+    Object.assign(filters, { q: "", source: "all", genre: "all", status: "all", sort: "relevance", lang: "all", yearMin: "", yearMax: "", minChapters: "" });
+    qInput.value = ""; sourceSelect.value = "all"; statusSelect.value = "all"; sortSelect.value = "relevance";
+    langSelect.value = "all"; yearMinInput.value = ""; yearMaxInput.value = ""; minChaptersInput.value = "";
+    renderGenres();
+    onFiltersChanged(true);
   });
-  // Change le statut et relance la recherche.
-  statusSelect.addEventListener("change", () => {
-    // Met à jour le filtre de statut.
-    filters.status = statusSelect.value;
-    // Relance la recherche.
-    runSearch();
-  });
-  // Change le tri et relance la recherche.
-  sortSelect.addEventListener("change", () => {
-    // Met à jour le filtre de tri.
-    filters.sort = sortSelect.value;
-    // Relance la recherche.
-    runSearch();
-  });
+
+  function matchesAdvanced(m) {
+    if (filters.lang && filters.lang !== "all") {
+      const lang = String(m.lang || m.language || m.originalLanguage || "").toLowerCase();
+      if (lang && lang !== filters.lang.toLowerCase()) return false;
+    }
+    const y = Number(m.year || m.releaseYear || 0);
+    const yMin = Number(filters.yearMin || 0);
+    const yMax = Number(filters.yearMax || 0);
+    if (yMin && (!y || y < yMin)) return false;
+    if (yMax && (!y || y > yMax)) return false;
+    const minCh = Number(filters.minChapters || 0);
+    if (minCh && Number(m.chapterCount || m.chaptersCount || 0) < minCh) return false;
+    return true;
+  }
 
   /** Applique une page de résultats (reset = première page). */
   function applyPage(res, reset) {
-    // Récupère la liste des résultats de la réponse (ou un tableau vide).
-    const chunk = res.results || [];
-    // Détermine le total, selon que la réponse est paginée ou non.
-    const total = res.paginated ? res.total : results.length;
-    // Remplace ou concatène les résultats selon le mode reset.
+    const raw = res.results || [];
+    const chunk = raw.filter(matchesAdvanced);
+    const total = res.paginated ? res.total : raw.length;
     results = reset ? chunk : results.concat(chunk);
-    // Si l'on a reçu des éléments, avance l'offset.
-    if (chunk.length) offset += chunk.length;
-    // Détermine s'il reste des pages à charger.
-    canLoadMore = res.paginated === true && results.length < total;
-    // Met à jour le compteur de résultats affiché.
-    countEl.innerHTML = `<strong>${results.length}</strong> manga${results.length > 1 ? "s" : ""}${canLoadMore ? `<span class="muted"> sur un total de ${total}</span>` : ""}`;
+    if (raw.length) offset += raw.length;
+    canLoadMore = res.paginated === true && offset < total;
+    const filteredNote = raw.length !== chunk.length ? ` <span class="muted">(${chunk.length} affichés sur cette page)</span>` : "";
+    countEl.innerHTML = `<strong>${results.length}</strong> manga${results.length > 1 ? "s" : ""}${canLoadMore ? `<span class="muted"> sur un total de ${total}</span>` : ""}${filteredNote}`;
   }
 
   // Affiche la grille des résultats (reset) ou ajoute seulement la nouvelle page.
@@ -309,25 +370,23 @@ export function renderCatalog({ params, viewRoot }) {
         const res = await api.search({ ...filters, limit: PAGE_SIZE, offset }, { signal: activeController.signal, noCache: false });
         // Ignore la réponse si une autre recherche a été lancée entre-temps.
         if (mySeq !== seq) return;
-        // Applique la page reçue en mode remplacement.
         applyPage(res, true);
-        // Si aucun résultat n'est trouvé…
         if (!results.length) {
-          // …affiche un état vide explicatif.
+          if (canLoadMore) {
+            grid.innerHTML = skeletonGrid(6);
+            countEl.innerHTML = `<span>Filtrage des résultats…</span>`;
+            setSentinel();
+            loadMore();
+            return;
+          }
           grid.innerHTML = emptyState({
-            // Nom de l'icône affichée.
             iconName: "search",
-            // Titre de l'état vide.
             title: "Aucun résultat",
-            // Texte d'aide proposé.
-            text: "Essayez un autre terme, changez de genre ou de source.",
+            text: "Essayez un autre terme, changez de genre, de source ou assouplissez les filtres avancés.",
           });
-          // Cache la sentinelle.
           setSentinel();
-          // Termine la fonction.
           return;
         }
-        // Sinon, affiche la grille.
         renderGrid(true);
       // Gestion des erreurs.
       } catch (err) {
@@ -365,12 +424,10 @@ export function renderCatalog({ params, viewRoot }) {
     try {
       // Demande la page suivante à l'API.
       const res = await api.search({ ...filters, limit: PAGE_SIZE, offset }, { signal: activeController.signal });
-      // Abandonne si une autre requête a pris le relais.
       if (mySeq !== seq) return;
-      // Ajoute les résultats reçus à la suite.
       applyPage(res, false);
-      // Ajoute seulement les nouvelles cartes à la grille.
       renderGrid(false);
+      if (!results.length && canLoadMore) loadMore();
     // Gestion des erreurs.
     } catch (err) {
       if (err?.name === "AbortError") return;
@@ -418,10 +475,9 @@ export function renderCatalog({ params, viewRoot }) {
           .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`)
           // Concatène les options en une chaîne.
           .join("");
-      // Sélectionne la source mémorisée.
       sourceSelect.value = filters.source;
-      // Affiche les puces de genres.
       renderGenres();
+      renderActiveFilters();
     // En cas d'erreur de chargement des bases.
     } catch {
       /* repli : recherche sans filtre de source */
@@ -432,17 +488,16 @@ export function renderCatalog({ params, viewRoot }) {
   renderContinue();
   // Affiche le carrousel « à la une ».
   renderShelf();
+  renderActiveFilters();
   // Initialise les sources, genres et la première recherche.
   init();
 
-  // Renvoie l'objet de cycle de vie de la vue.
   return {
-    // Méthode appelée lors du démontage de la vue.
     cleanup() {
-      // Arrête l'observateur de défilement infini.
       observer.disconnect();
-      // Annule le minuteur de recherche en attente.
       clearTimeout(qInput._t);
+      clearTimeout(yearMinInput._t);
+      if (activeController) activeController.abort();
     },
   };
 }
