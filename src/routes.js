@@ -23,6 +23,12 @@ const cache = require("./cache");
 // Importe la gestion des tâches asynchrones.
 const jobs = require("./jobs");
 
+// Petit cache "stale-while-revalidate" pour les recherches (les sources distantes sont lentes).
+const searchCache = new Map();
+const SEARCH_FRESH_MS = 90_000;
+const SEARCH_STALE_MS = 10 * 60_000;
+const inflightSearch = new Map();
+
 // Crée le routeur Express de ce module.
 const router = express.Router();
 
@@ -62,15 +68,29 @@ function sourceTimeout(source) {
 
 // Déclare la fonction de recherche sur une source, avec cache.
 async function searchSource(source, query, options) {
-  // Construit la clé de cache unique de la recherche.
   const key = `s:${source.id}:${query}:${options.genre}:${options.status}:${options.sort}:${options.limit}:${options.offset}`;
-  // Met en cache la recherche pendant 60 secondes.
-  return withTimeout(
-    cache.wrap(key, 60_000, () => source.search(query, options)),
-    sourceTimeout(source),
-    source.name
-  );
-// Ferme la fonction.
+  const now = Date.now();
+  const hit = searchCache.get(key);
+  if (hit && (now - hit.at) < SEARCH_FRESH_MS) return hit.value;
+
+  if (hit && (now - hit.at) < SEARCH_STALE_MS) {
+    // Stale-while-revalidate: renvoie vite l'ancien résultat, rafraîchit en arrière-plan.
+    if (!inflightSearch.has(key)) {
+      const p = withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
+        .then((value) => { searchCache.set(key, { at: Date.now(), value }); return value; })
+        .catch(() => hit.value)
+        .finally(() => inflightSearch.delete(key));
+      inflightSearch.set(key, p);
+    }
+    return hit.value;
+  }
+
+  if (inflightSearch.has(key)) return inflightSearch.get(key);
+  const p = withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
+    .then((value) => { searchCache.set(key, { at: Date.now(), value }); return value; })
+    .finally(() => inflightSearch.delete(key));
+  inflightSearch.set(key, p);
+  return p;
 }
 
 // Déclare la fonction de récupération des infos manga, avec cache.
