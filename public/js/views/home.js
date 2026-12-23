@@ -1,12 +1,11 @@
-// OptiManga — page d'accueil (cinématique, chargement progressif)
+// OptiManga — accueil (cinématique, rapide, personnalisé)
 
 import { api } from "../api.js";
 import { navigate } from "../router.js";
 import { icon } from "../icons.js";
-import { escapeHtml, coverImage, coverImageTag, formatCount } from "../ui.js";
-import { serverState } from "../state.js";
+import { escapeHtml, coverImage, coverImageTag, formatCount, toast } from "../ui.js";
+import { serverState, favoriteHasUpdates, markFavoriteSeen } from "../state.js";
 
-const RANK_BADGE = ["01", "02", "03"];
 const REDUCE_MOTION =
   typeof window !== "undefined" &&
   window.matchMedia &&
@@ -14,50 +13,48 @@ const REDUCE_MOTION =
 
 export function renderHome({ viewRoot }) {
   const cleanups = [];
-
   viewRoot.innerHTML = `
-    <section class="home-hero">
-      <div class="home-aurora" aria-hidden="true">
-        <span class="ha ha-a"></span>
-        <span class="ha ha-b"></span>
-        <span class="ha ha-c"></span>
-        <span class="ha-grid"></span>
+    <section class="home-hero-v2">
+      <div class="home-v2-bg" aria-hidden="true">
+        <div class="home-v2-mesh"></div>
+        <div class="home-v2-grid"></div>
+        <div class="home-v2-orb o1"></div>
+        <div class="home-v2-orb o2"></div>
+        <div class="home-v2-orb o3"></div>
       </div>
 
-      <div class="home-hero-layout">
-        <div class="home-hero-copy">
-          <p class="home-kicker home-rise" style="--d:0ms">
-            <span class="home-kicker-dot" aria-hidden="true"></span>
-            ${icon("sparkle", 13)} Ta liseuse anime & manga
+      <div class="home-v2-wrap">
+        <div class="home-v2-copy">
+          <p class="home-v2-kicker home-rise" style="--d:0ms">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            ${icon("sparkle", 13)} Ton univers manga, en mieux
           </p>
-
-          <h1 class="home-title home-rise" style="--d:80ms">
-            <span class="home-title-line">Lis. Suis.</span>
-            <span class="home-title-line home-grad">Vibre.</span>
+          <h1 class="home-v2-title home-rise" style="--d:80ms">
+            <span>Le plaisir de lire.</span>
+            <span class="home-v2-accent">Le style en plus.</span>
           </h1>
-
-          <p class="home-sub home-rise" style="--d:160ms">
-            Découvre des pépites, reprends ta lecture en une seconde et garde ton univers manga & anime au même endroit.
+          <p class="home-v2-sub home-rise" style="--d:150ms">
+            Explore, collectionne et reprends ta lecture instantanément. Tout est pensé pour être fluide, beau et rapide.
           </p>
-
-          <div class="home-cta home-rise" style="--d:240ms">
-            <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("search", 17)} Explorer le catalogue</a>
+          <div class="home-v2-actions home-rise" style="--d:220ms">
+            <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("search", 17)} Explorer</a>
             <a class="btn btn-lg" href="#/catalogue?sort=recent">${icon("clock", 16)} Nouveautés</a>
-            <a class="btn btn-ghost btn-lg home-cta-ghost" href="#/favorites">${icon("heart", 15)} Mes favoris</a>
+            <a class="btn btn-ghost btn-lg" href="#/favorites">${icon("heart", 16)} Favoris</a>
           </div>
-
-          <div class="home-stats home-rise" id="home-stats" style="--d:320ms">
-            <div class="home-stat"><strong>…</strong><span>Sources</span></div>
-            <div class="home-stat"><strong>…</strong><span>Titres</span></div>
-            <div class="home-stat"><strong>…</strong><span>Chapitres</span></div>
+          <div class="home-v2-stats home-rise" id="home-stats" style="--d:300ms">
+            ${statSkeleton("Sources")}
+            ${statSkeleton("Titres")}
+            ${statSkeleton("Chapitres")}
           </div>
         </div>
 
-        <div class="home-hero-visual home-rise" style="--d:180ms" aria-hidden="true">
-          <div class="home-poster-stack" id="home-poster-stack">
-            <div class="home-poster p1"><span class="skeleton" style="position:absolute;inset:0;border-radius:inherit"></span></div>
-            <div class="home-poster p2"><span class="skeleton" style="position:absolute;inset:0;border-radius:inherit"></span></div>
-            <div class="home-poster p3"><span class="skeleton" style="position:absolute;inset:0;border-radius:inherit"></span></div>
+        <div class="home-v2-showcase home-rise" style="--d:140ms">
+          <div class="home-v2-spotlight" id="home-spotlight">
+            <div class="spotlight-main skeleton"></div>
+            <div class="spotlight-side">
+              <div class="spotlight-card skeleton"></div>
+              <div class="spotlight-card skeleton"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -65,67 +62,48 @@ export function renderHome({ viewRoot }) {
 
     <div class="home-marquee" aria-hidden="true">
       <div class="home-marquee-track">
-        <span>${icon("sparkle", 13)} Action</span>
-        <span>${icon("heart", 13)} Romance</span>
-        <span>${icon("bookOpen", 13)} Seinen</span>
-        <span>${icon("play", 13)} Anime VF</span>
-        <span>${icon("sparkle", 13)} Fantasy</span>
-        <span>${icon("clock", 13)} Nouveautés</span>
-        <span>${icon("library", 13)} Manhwa</span>
-        <span>${icon("star", 13)} Populaire</span>
-        <span>${icon("sparkle", 13)} Action</span>
-        <span>${icon("heart", 13)} Romance</span>
-        <span>${icon("bookOpen", 13)} Seinen</span>
-        <span>${icon("play", 13)} Anime VF</span>
-        <span>${icon("sparkle", 13)} Fantasy</span>
-        <span>${icon("clock", 13)} Nouveautés</span>
-        <span>${icon("library", 13)} Manhwa</span>
-        <span>${icon("star", 13)} Populaire</span>
+        ${["Action","Romance","Seinen","Anime VF","Fantasy","Nouveautés","Manhwa","Populaire","Aventure","Comédie","Action","Romance","Seinen","Anime VF","Fantasy","Nouveautés","Manhwa","Populaire","Aventure","Comédie"].map((t,i)=>`<span>${icon(["sparkle","heart","bookOpen","play","sparkle","clock","library","star","compass","sparkle"][i%10],13)} ${t}</span>`).join("")}
       </div>
     </div>
 
+    <div id="home-updates"></div>
     <div id="home-continue"></div>
     <div id="home-rails">
       <div class="home-section reveal">${skeletonRail("Tendances du moment")}</div>
     </div>
   `;
 
-  renderContinue(viewRoot);
-
   const reveal = createReveal(viewRoot);
   reveal.scan();
   cleanups.push(() => reveal.destroy());
   cleanups.push(initHeroMotion(viewRoot));
 
+  renderContinue(viewRoot);
+  loadUpdates(viewRoot, reveal);
   loadHome(viewRoot, reveal, cleanups);
 
-  return {
-    cleanup() {
-      cleanups.forEach((fn) => {
-        try { fn && fn(); } catch (err) { console.warn(err); }
-      });
-    },
-  };
+  return { cleanup() { cleanups.forEach((fn) => { try { fn && fn(); } catch {} }); } };
+}
+
+function statSkeleton(label) {
+  return `<div class="home-stat-v2"><strong>…</strong><span>${escapeHtml(label)}</span></div>`;
 }
 
 async function loadHome(viewRoot, reveal, cleanups) {
   const railsHost = viewRoot.querySelector("#home-rails");
   if (!railsHost) return;
 
-  // Charge les méta (rapide) + les rails en parallèle, mais affiche progressivement.
   const extPromise = api.extensions().catch(() => ({ installed: [] }));
   const statsPromise = api.stats().catch(() => null);
   const popularPromise = api.search({ sort: "popularity", limit: 12 }).catch(() => ({ results: [] }));
   const recentPromise = api.search({ sort: "recent", limit: 12 }).catch(() => ({ results: [] }));
 
-  // Stats dès que possible.
   Promise.all([extPromise, statsPromise, popularPromise]).then(([extData, stats, popular]) => {
     if (!viewRoot.isConnected) return;
     renderStats(viewRoot, stats, extData.installed || [], (popular.results || []).length);
-    renderPosterStack(viewRoot, popular.results || []);
+    renderSpotlight(viewRoot, popular.results || []);
   });
 
-  // Rails progressifs.
   const sections = [];
   const mountRail = (rail) => {
     if (!viewRoot.isConnected || !rail || !rail.items.length) return;
@@ -133,76 +111,60 @@ async function loadHome(viewRoot, reveal, cleanups) {
     railsHost.innerHTML = sections.map((r) => railHtml(r)).join("");
     wireRails(railsHost);
     railsHost.querySelectorAll(".home-rail-shell").forEach((shell) => {
-      if (!shell.dataset.ready) {
-        shell.dataset.ready = "1";
-        cleanups.push(initRail(shell));
-      }
+      if (!shell.dataset.ready) { shell.dataset.ready = "1"; cleanups.push(initRail(shell)); }
     });
     reveal.scan(railsHost);
   };
 
   const popular = await popularPromise;
   if (!viewRoot.isConnected) return;
-  mountRail({
-    id: "popular",
-    icon: "sparkle",
-    title: "Tendances du moment",
-    hint: "Les titres les plus suivis",
-    items: popular.results || [],
-    href: "#/catalogue?sort=popularity",
-    ranked: true,
-  });
+  mountRail({ id:"popular", icon:"sparkle", title:"Tendances du moment", hint:"Les titres les plus suivis en ce moment", items: popular.results || [], href:"#/catalogue?sort=popularity", ranked:true });
 
   const recent = await recentPromise;
   if (!viewRoot.isConnected) return;
-  mountRail({
-    id: "recent",
-    icon: "clock",
-    title: "Nouveautés",
-    hint: "Fraîchement publiés",
-    items: recent.results || [],
-    href: "#/catalogue?sort=recent",
-  });
+  mountRail({ id:"recent", icon:"clock", title:"Nouveautés", hint:"Fraîchement ajoutés sur les sources", items: recent.results || [], href:"#/catalogue?sort=recent" });
 
   const extData = await extPromise;
   const animeSource = (extData.installed || []).find((e) => e.mediaType === "anime" && e.enabled);
   if (animeSource) {
     const animeRail = await api.search({ source: animeSource.id, sort: "popularity", limit: 12 }).catch(() => ({ results: [] }));
     if (!viewRoot.isConnected) return;
-    mountRail({
-      id: "anime",
-      icon: "play",
-      title: "Anime VF",
-      hint: "Streaming officiel, priorité au français",
-      items: animeRail.results || [],
-      href: `#/catalogue?source=${encodeURIComponent(animeSource.id)}`,
-      accent: true,
-    });
+    mountRail({ id:"anime", icon:"play", title:"Anime à regarder", hint:"Streaming intégré, prêt à lancer", items: animeRail.results || [], href:`#/catalogue?source=${encodeURIComponent(animeSource.id)}`, accent:true });
   }
 
   if (!sections.length && viewRoot.isConnected) {
-    railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Rien à afficher</h3><p>Active une extension pour remplir ton accueil.</p><a class="btn btn-primary" href="#/extensions">Ouvrir les extensions</a></div>`;
+    railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Aucune source active</h3><p>Active une extension pour remplir ton accueil avec des mangas et animés.</p><a class="btn btn-primary" href="#/extensions">Ouvrir les extensions</a></div>`;
   }
 }
 
-function renderPosterStack(viewRoot, items) {
-  const host = viewRoot.querySelector("#home-poster-stack");
+function renderSpotlight(viewRoot, items) {
+  const host = viewRoot.querySelector("#home-spotlight");
   if (!host) return;
   const picks = (items || []).filter((m) => m && m.cover).slice(0, 3);
   if (!picks.length) return;
-  const cls = ["p1", "p2", "p3"];
-  host.innerHTML = picks.map((m, i) => `
-    <button class="home-poster ${cls[i] || "p3"}" data-src="${escapeHtml(m.sourceId)}" data-nid="${escapeHtml(m.id)}" aria-label="${escapeHtml(m.title)}">
-      <span class="home-poster-media">${coverImage(m, m.title)}</span>
-      <span class="home-poster-meta">
-        <small>${i === 0 ? "À la une" : "Tendance"}</small>
-        <b>${escapeHtml(m.title)}</b>
+  const [hero, a, b] = picks;
+  host.innerHTML = `
+    <button class="spotlight-main" data-src="${escapeHtml(hero.sourceId)}" data-nid="${escapeHtml(hero.id)}" aria-label="${escapeHtml(hero.title)}">
+      <span class="spotlight-media">${coverImage(hero, hero.title)}</span>
+      <span class="spotlight-overlay"></span>
+      <span class="spotlight-content">
+        <span class="spotlight-pill">${icon("sparkle", 12)} À la une</span>
+        <strong>${escapeHtml(hero.title)}</strong>
+        <small>${escapeHtml(hero.author || hero.sourceName || "Découvrir maintenant")}</small>
       </span>
     </button>
-  `).join("");
-  host.querySelectorAll(".home-poster[data-src]").forEach((el) => {
-    el.addEventListener("click", () => navigate(`/manga/${el.dataset.src}/${el.dataset.nid}`));
-  });
+    <div class="spotlight-side">
+      ${[a,b].filter(Boolean).map((m, i) => `
+        <button class="spotlight-card" data-src="${escapeHtml(m.sourceId)}" data-nid="${escapeHtml(m.id)}" aria-label="${escapeHtml(m.title)}">
+          <span class="spotlight-media">${coverImage(m, m.title)}</span>
+          <span class="spotlight-overlay"></span>
+          <span class="spotlight-content compact">
+            <span class="spotlight-pill subtle">${i === 0 ? "Tendance" : "Populaire"}</span>
+            <strong>${escapeHtml(m.title)}</strong>
+          </span>
+        </button>`).join("")}
+    </div>`;
+  host.querySelectorAll("[data-src]").forEach((el) => el.addEventListener("click", () => navigate(`/manga/${el.dataset.src}/${el.dataset.nid}`)));
 }
 
 function renderStats(viewRoot, data, extensions, popularCount) {
@@ -211,16 +173,14 @@ function renderStats(viewRoot, data, extensions, popularCount) {
   const active = extensions.filter((e) => e.enabled).length;
   const values = [
     { value: active || extensions.length || 0, label: "Sources actives" },
-    { value: data ? data.mangas : popularCount, label: "Titres" },
+    { value: data ? data.mangas : popularCount, label: "Titres disponibles" },
     { value: data ? data.chapters : 0, label: "Chapitres" },
   ];
-  host.innerHTML = values
-    .map((v) => {
-      const n = Number(v.value) || 0;
-      const shown = !REDUCE_MOTION && n > 0 ? "0" : (n ? formatCount(n) : "—");
-      return `<div class="home-stat"><strong ${n ? `data-count="${n}"` : ""}>${escapeHtml(shown)}</strong><span>${escapeHtml(v.label)}</span></div>`;
-    })
-    .join("");
+  host.innerHTML = values.map((v) => {
+    const n = Number(v.value) || 0;
+    const shown = !REDUCE_MOTION && n > 0 ? "0" : (n ? formatCount(n) : "—");
+    return `<div class="home-stat-v2"><strong ${n ? `data-count="${n}"` : ""}>${escapeHtml(shown)}</strong><span>${escapeHtml(v.label)}</span></div>`;
+  }).join("");
 
   if (REDUCE_MOTION) return;
   host.querySelectorAll("strong[data-count]").forEach((el, i) => {
@@ -237,10 +197,53 @@ function animateCount(el, target) {
     const t = Math.min(1, (now - start) / duration);
     const eased = 1 - Math.pow(1 - t, 3);
     el.textContent = formatCount(Math.round(target * eased));
-    if (t < 1) requestAnimationFrame(tick);
-    else el.textContent = formatCount(target);
+    if (t < 1) requestAnimationFrame(tick); else el.textContent = formatCount(target);
   }
   requestAnimationFrame(tick);
+}
+
+async function loadUpdates(viewRoot, reveal) {
+  const slot = viewRoot.querySelector("#home-updates");
+  if (!slot) return;
+  const favs = serverState.favorites || [];
+  if (favs.length === 0) return;
+
+  try {
+    const res = await api.updates(8);
+    if (!viewRoot.isConnected) return;
+    const updates = (res?.updates || []).filter((u) => u.hasUpdate);
+    if (!updates.length) return;
+    slot.innerHTML = `
+      <section class="home-updates reveal">
+        <div class="home-section-head">
+          <div>
+            <h2>${icon("sparkle", 17)} Nouveaux chapitres</h2>
+            <p>Des mises à jour ont été détectées sur tes favoris.</p>
+          </div>
+          <span class="badge">${updates.length} nouveauté${updates.length > 1 ? "s" : ""}</span>
+        </div>
+        <div class="home-updates-list">
+          ${updates.slice(0,4).map((u) => `
+            <button class="home-update-card" data-src="${escapeHtml(u.sourceId)}" data-nid="${escapeHtml(u.mangaId)}" data-latest="${Number(u.latestChapterCount)||0}">
+              <span class="home-update-cover">${u.cover ? coverImageTag({ cover: u.cover, id: `${u.sourceId}:${u.mangaId}`, title: u.title }) : icon("bookOpen", 24)}</span>
+              <span class="home-update-body">
+                <b>${escapeHtml(u.title || "")}</b>
+                <small>+${u.delta} nouveau${u.delta>1?"x":""} chapitre${u.delta>1?"s":""}</small>
+              </span>
+              <span class="home-update-go">${icon("arrowRight", 16)}</span>
+            </button>`).join("")}
+        </div>
+      </section>`;
+    slot.querySelectorAll(".home-update-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        markFavoriteSeen(btn.dataset.src, btn.dataset.nid, Number(btn.dataset.latest) || 0);
+        navigate(`/manga/${btn.dataset.src}/${btn.dataset.nid}`);
+      });
+    });
+    reveal.scan(slot);
+  } catch {
+    /* silencieux: les updates ne doivent pas bloquer l'accueil */
+  }
 }
 
 function renderContinue(viewRoot) {
@@ -250,13 +253,13 @@ function renderContinue(viewRoot) {
   if (!latest || !latest.chapterId) return;
   slot.innerHTML = `
     <button class="home-continue reveal" data-continue>
-      <span class="home-continue-cover">${latest.cover ? coverImageTag({ cover: latest.cover, id: `${latest.sourceId}:${latest.mangaId}`, title: latest.mangaTitle }) : icon("bookOpen", 28)}</span>
+      <span class="home-continue-cover">${latest.cover ? coverImageTag({ cover: latest.cover, id: `${latest.sourceId}:${latest.mangaId}`, title: latest.mangaTitle || latest.novelTitle }) : icon("bookOpen", 28)}</span>
       <span class="home-continue-info">
         <span class="home-continue-tag">${icon("play", 12)} Reprendre la lecture</span>
         <b>${escapeHtml(latest.mangaTitle || latest.novelTitle || "")}</b>
         <small>${escapeHtml(latest.chapterTitle || `Chapitre ${latest.order || ""}`)}</small>
       </span>
-      <span class="home-continue-go">${icon("arrowRight", 18)}</span>
+      <span class="home-continue-go">Continuer ${icon("arrowRight", 18)}</span>
     </button>`;
   slot.querySelector("[data-continue]")?.addEventListener("click", () => {
     navigate(`/read/${latest.sourceId}/${latest.mangaId || latest.novelId}/${latest.chapterId}`);
@@ -264,22 +267,16 @@ function renderContinue(viewRoot) {
 }
 
 function railHtml(rail) {
-  const items = (rail.items || [])
-    .filter((m) => m && (m.cover || m.title))
-    .map((m, i) => {
-      const rank = rail.ranked && i < 3 ? `<span class="home-rank">${RANK_BADGE[i]}</span>` : "";
-      const sub = m.chapterCount ? `${formatCount(m.chapterCount)} ${m.mediaType === "anime" ? "ép." : "chap."}` : (m.author || "");
-      const hoverIcon = m.mediaType === "anime" ? "play" : "bookOpen";
-      return `
-        <button class="home-card" data-src="${escapeHtml(m.sourceId)}" data-nid="${escapeHtml(m.id)}" aria-label="${escapeHtml(m.title)}" style="--rd:${Math.min(i, 10) * 45}ms">
-          <span class="home-card-cover">${coverImage(m, m.title)}${rank}<span class="home-card-hover">${icon(hoverIcon, 22)}</span></span>
-          <span class="home-card-body">
-            <b>${escapeHtml(m.title)}</b>
-            <small>${escapeHtml(sub)}</small>
-          </span>
-        </button>`;
-    })
-    .join("");
+  const items = (rail.items || []).filter((m) => m && (m.cover || m.title)).map((m, i) => {
+    const rank = rail.ranked && i < 3 ? `<span class="home-rank">0${i + 1}</span>` : "";
+    const sub = m.chapterCount ? `${formatCount(m.chapterCount)} ${m.mediaType === "anime" ? "ép." : "chap."}` : (m.author || "");
+    const hoverIcon = m.mediaType === "anime" ? "play" : "bookOpen";
+    return `
+      <button class="home-card" data-src="${escapeHtml(m.sourceId)}" data-nid="${escapeHtml(m.id)}" aria-label="${escapeHtml(m.title)}" style="--rd:${Math.min(i, 10) * 45}ms">
+        <span class="home-card-cover">${coverImage(m, m.title)}${rank}<span class="home-card-hover">${icon(hoverIcon, 22)}</span></span>
+        <span class="home-card-body"><b>${escapeHtml(m.title)}</b><small>${escapeHtml(sub)}</small></span>
+      </button>`;
+  }).join("");
 
   return `
     <section class="home-section reveal ${rail.accent ? "accent" : ""}">
@@ -306,10 +303,7 @@ function skeletonRail(title = "Chargement") {
     </div>`).join("");
   return `
     <div class="home-section-head">
-      <div>
-        <h2>${icon("sparkle", 17)} ${escapeHtml(title)}</h2>
-        <p>Chargement des titres…</p>
-      </div>
+      <div><h2>${icon("sparkle", 17)} ${escapeHtml(title)}</h2><p>Chargement des titres…</p></div>
     </div>
     <div class="home-rail-shell"><div class="home-rail" data-rail-track>${cells}</div></div>`;
 }
@@ -322,7 +316,7 @@ function wireRails(host) {
 }
 
 function initHeroMotion(viewRoot) {
-  const hero = viewRoot.querySelector(".home-hero");
+  const hero = viewRoot.querySelector(".home-hero-v2");
   if (!hero || REDUCE_MOTION) return () => {};
   let raf = 0;
   function onMove(e) {
@@ -331,49 +325,22 @@ function initHeroMotion(viewRoot) {
     const mx = (e.clientX - r.left) / r.width - 0.5;
     const my = (e.clientY - r.top) / r.height - 0.5;
     if (raf) return;
-    raf = requestAnimationFrame(() => {
-      raf = 0;
-      hero.style.setProperty("--mx", mx.toFixed(3));
-      hero.style.setProperty("--my", my.toFixed(3));
-    });
+    raf = requestAnimationFrame(() => { raf = 0; hero.style.setProperty("--mx", mx.toFixed(3)); hero.style.setProperty("--my", my.toFixed(3)); });
   }
-  function onLeave() {
-    if (raf) cancelAnimationFrame(raf);
-    raf = 0;
-    hero.style.setProperty("--mx", "0");
-    hero.style.setProperty("--my", "0");
-  }
+  function onLeave() { if (raf) cancelAnimationFrame(raf); raf = 0; hero.style.setProperty("--mx","0"); hero.style.setProperty("--my","0"); }
   hero.addEventListener("mousemove", onMove);
   hero.addEventListener("mouseleave", onLeave);
-  return () => {
-    hero.removeEventListener("mousemove", onMove);
-    hero.removeEventListener("mouseleave", onLeave);
-    if (raf) cancelAnimationFrame(raf);
-  };
+  return () => { hero.removeEventListener("mousemove", onMove); hero.removeEventListener("mouseleave", onLeave); if (raf) cancelAnimationFrame(raf); };
 }
 
 function createReveal(viewRoot) {
   let io = null;
   if (!REDUCE_MOTION && "IntersectionObserver" in window) {
-    io = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-in");
-            io.unobserve(entry.target);
-          }
-        });
-      },
-      { rootMargin: "0px 0px -8% 0px", threshold: 0.08 }
-    );
+    io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => { if (entry.isIntersecting) { entry.target.classList.add("is-in"); io.unobserve(entry.target); } });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
   }
-  function scan(root = viewRoot) {
-    root.querySelectorAll(".reveal").forEach((el) => {
-      if (el.classList.contains("is-in")) return;
-      if (io) io.observe(el);
-      else el.classList.add("is-in");
-    });
-  }
+  function scan(root = viewRoot) { root.querySelectorAll(".reveal").forEach((el) => { if (el.classList.contains("is-in")) return; if (io) io.observe(el); else el.classList.add("is-in"); }); }
   return { scan, destroy() { if (io) io.disconnect(); } };
 }
 
@@ -391,64 +358,22 @@ function initRail(shell) {
     if (prev) prev.disabled = rail.scrollLeft <= 2;
     if (next) next.disabled = rail.scrollLeft >= max - 2;
   }
-  function go(dir) {
-    rail.scrollTo({ left: rail.scrollLeft + dir * step(), behavior: REDUCE_MOTION ? "auto" : "smooth" });
-  }
+  function go(dir) { rail.scrollTo({ left: rail.scrollLeft + dir * step(), behavior: REDUCE_MOTION ? "auto" : "smooth" }); }
   if (prev) { const onPrev = () => go(-1); prev.addEventListener("click", onPrev); disposers.push(() => prev.removeEventListener("click", onPrev)); }
   if (next) { const onNext = () => go(1); next.addEventListener("click", onNext); disposers.push(() => next.removeEventListener("click", onNext)); }
   rail.addEventListener("scroll", updateButtons, { passive: true });
   disposers.push(() => rail.removeEventListener("scroll", updateButtons));
-  updateButtons();
-  requestAnimationFrame(updateButtons);
+  updateButtons(); requestAnimationFrame(updateButtons);
 
   let down = false; let moved = false; let suppress = false; let startX = 0; let startLeft = 0;
-  function onDown(e) {
-    if (e.pointerType === "touch" || e.button !== 0) return;
-    down = true; moved = false; startX = e.clientX; startLeft = rail.scrollLeft;
-    rail.classList.add("dragging");
-  }
-  function onMove(e) {
-    if (!down) return;
-    const dx = e.clientX - startX;
-    if (Math.abs(dx) > 4) moved = true;
-    rail.scrollLeft = startLeft - dx;
-  }
-  function endDrag() {
-    if (!down) return;
-    down = false; rail.classList.remove("dragging");
-    if (moved) { suppress = true; setTimeout(() => { suppress = false; }, 0); }
-  }
+  function onDown(e) { if (e.pointerType === "touch" || e.button !== 0) return; down = true; moved = false; startX = e.clientX; startLeft = rail.scrollLeft; rail.classList.add("dragging"); }
+  function onMove(e) { if (!down) return; const dx = e.clientX - startX; if (Math.abs(dx) > 4) moved = true; rail.scrollLeft = startLeft - dx; }
+  function endDrag() { if (!down) return; down = false; rail.classList.remove("dragging"); if (moved) { suppress = true; setTimeout(() => { suppress = false; }, 0); } }
   function onClickCapture(e) { if (suppress) { e.stopImmediatePropagation(); e.preventDefault(); } }
   rail.addEventListener("pointerdown", onDown);
   window.addEventListener("pointerup", endDrag);
   window.addEventListener("pointermove", onMove);
   rail.addEventListener("click", onClickCapture, true);
-  disposers.push(() => {
-    rail.removeEventListener("pointerdown", onDown);
-    window.removeEventListener("pointerup", endDrag);
-    window.removeEventListener("pointermove", onMove);
-    rail.removeEventListener("click", onClickCapture, true);
-  });
-
-  let tilted = null;
-  function resetTilt(card) { card.style.removeProperty("--rx"); card.style.removeProperty("--ry"); }
-  function onTilt(e) {
-    if (e.pointerType === "touch" || down) return;
-    const card = e.target.closest?.(".home-card");
-    if (!card) return;
-    const r = card.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    const px = (e.clientX - r.left) / r.width - 0.5;
-    const py = (e.clientY - r.top) / r.height - 0.5;
-    if (tilted && tilted !== card) resetTilt(tilted);
-    tilted = card;
-    card.style.setProperty("--ry", `${(px * 10).toFixed(2)}deg`);
-    card.style.setProperty("--rx", `${(-py * 10).toFixed(2)}deg`);
-  }
-  function onTiltLeave() { if (tilted) { resetTilt(tilted); tilted = null; } }
-  rail.addEventListener("pointermove", onTilt);
-  rail.addEventListener("pointerleave", onTiltLeave);
-  disposers.push(() => { rail.removeEventListener("pointermove", onTilt); rail.removeEventListener("pointerleave", onTiltLeave); });
-
+  disposers.push(() => { rail.removeEventListener("pointerdown", onDown); window.removeEventListener("pointerup", endDrag); window.removeEventListener("pointermove", onMove); rail.removeEventListener("click", onClickCapture, true); });
   return () => disposers.forEach((fn) => fn());
 }

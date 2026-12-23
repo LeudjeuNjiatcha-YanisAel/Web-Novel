@@ -160,6 +160,11 @@ export const api = {
     // On envoie une requête DELETE sur l'entrée visée.
     request(`/api/library/${id}`, { method: "DELETE" }),
 
+  jobs: () => request("/api/jobs"),
+  cancelJob: (id) => request(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  updates: (limit = 12) => request(`/api/updates?limit=${encodeURIComponent(limit)}`),
+  metrics: () => request("/api/metrics"),
+
   // On récupère l'état serveur (favoris, historique, progression).
   getState: () => request("/api/state"),
   // On envoie une mise à jour partielle de l'état serveur.
