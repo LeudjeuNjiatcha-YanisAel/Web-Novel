@@ -65,7 +65,13 @@ function set(key, value, ttlMs = 60_000, staleMs = 0) {
 function setError(key, err, ttlMs = 20_000) {
   // Calcule l'instant courant
   const now = Date.now();
-  // Stocke l'erreur sans valeur exploitable
+  // Conserve une valeur périmée encore présentable pendant le rafraîchissement en fond
+  const previous = store.get(key);
+  if (previous && !previous.error && previous.value !== undefined && previous.staleUntil > now) {
+    store.set(key, { ...previous, expires: now, error: null });
+    return;
+  }
+  // Sinon stocke l'erreur sans valeur exploitable
   store.set(key, { value: undefined, expires: now + ttlMs, staleUntil: now + ttlMs, error: err });
   // Applique la limite de taille
   evict();
@@ -132,6 +138,17 @@ function staleWrap(key, freshMs, staleMs, producer, errorTtlMs = 20_000) {
   }
 }
 
+// Recherche une valeur dans les entrées non erronées correspondant à un préfixe.
+// Le prédicat reçoit la valeur mise en cache et renvoie l'élément trouvé (ou null).
+function find(prefix, predicate) {
+  for (const [key, item] of store) {
+    if (!key.startsWith(prefix) || item.error || item.value === undefined) continue;
+    const found = predicate(item.value, key);
+    if (found) return found;
+  }
+  return null;
+}
+
 // Vide le cache, éventuellement filtré par préfixe de clé
 function clear(prefix) {
   // Vide entièrement le cache s'il n'y a pas de préfixe
@@ -152,4 +169,4 @@ function stats() {
 }
 
 // Exporte les fonctions publiques du module de cache
-module.exports = { get, entry, set, setError, dedupe, wrap, staleWrap, clear, stats };
+module.exports = { get, entry, set, setError, dedupe, wrap, staleWrap, find, clear, stats };
