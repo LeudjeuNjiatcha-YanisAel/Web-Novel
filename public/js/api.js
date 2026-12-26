@@ -2,176 +2,209 @@
 
 // On déclare une classe d'erreur personnalisée qui hérite de la classe Error.
 export class ApiError extends Error {
-  // On définit le constructeur de l'erreur avec le message et le statut HTTP.
+  // On définit le constructeur avec le message et le statut HTTP.
   constructor(message, status) {
-    // On appelle le constructeur parent pour initialiser le message.
     super(message);
-    // On donne un nom explicite à l'erreur pour le débogage.
     this.name = "ApiError";
-    // On conserve le code de statut HTTP dans une propriété de l'instance.
     this.status = status;
-  // On referme le constructeur.
   }
-// On referme la classe ApiError.
 }
 
 // Cache mémoire léger pour accélérer la navigation (les API sources peuvent être lentes).
+// staleUntil permet de servir une valeur périmée immédiatement pendant qu'elle se rafraîchit en fond.
 const _cache = new Map();
 const _inflight = new Map();
-const TTL_MS = 90_000;
+const _MAX_ENTRIES = 200;
 
 function _clone(v) {
   if (v == null) return v;
   try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); }
 }
 
-function _ttlFor(url) {
-  if (url.includes("/api/genres") || url.includes("/api/extensions")) return 5 * 60_000;
-  if (url.includes("/api/stats")) return 60_000;
-  if (url.includes("/api/search")) return 90_000;
-  if (url.includes("/api/manga") || url.includes("/api/chapters")) return 120_000;
-  return TTL_MS;
+// Durée de fraîcheur + fenêtre périmée par type d'endpoint.
+// 0 = jamais mis en cache (données mutables / sondage).
+function _cachePolicy(url) {
+  if (/\/(api\/)?(jobs|state|metrics)(\?|\/|$)/.test(url) || url.includes("/api/jobs/")) return { fresh: 0, stale: 0 };
+  if (url.includes("/api/updates")) return { fresh: 60_000, stale: 10 * 60_000 };
+  if (url.includes("/api/genres") || url.includes("/api/extensions")) return { fresh: 5 * 60_000, stale: 30 * 60_000 };
+  if (url.includes("/api/stats")) return { fresh: 60_000, stale: 10 * 60_000 };
+  if (url.includes("/api/search")) return { fresh: 90_000, stale: 10 * 60_000 };
+  if (/\/api\/sources\/[^/]+\/mangas\/[^/]+\/chapters\//.test(url)) return { fresh: 120_000, stale: 30 * 60_000 };
+  if (/\/api\/sources\/[^/]+\/mangas\/[^/]+$/.test(url)) return { fresh: 120_000, stale: 30 * 60_000 };
+  return { fresh: 90_000, stale: 10 * 60_000 };
+}
+
+// Enregistre une réponse complète dans le cache local.
+function _putCache(key, data) {
+  const policy = _cachePolicy(String(key));
+  if (!policy.fresh) return;
+  const now = Date.now();
+  _cache.set(String(key), { data, exp: now + policy.fresh, staleUntil: now + policy.stale });
+  while (_cache.size > _MAX_ENTRIES) _cache.delete(_cache.keys().next().value);
+}
+
+// Invalide le cache local (préfixe optionnel) après une mutation ou un rafraîchissement explicite.
+export function invalidateCache(prefix = "") {
+  if (!prefix) {
+    _cache.clear();
+    _inflight.clear();
+    return;
+  }
+  for (const key of _cache.keys()) if (key.includes(prefix)) _cache.delete(key);
+  for (const key of _inflight.keys()) if (key.includes(prefix)) _inflight.delete(key);
+}
+
+// Exécute réellement la requête HTTP et met à jour le cache si demandé.
+async function _fetchJson(key, options, cacheable, policy) {
+  const fetchOptions = { ...options };
+  const forceFresh = Boolean(fetchOptions.noCache);
+  // On retire les options propres au client avant de les transmettre à fetch.
+  delete fetchOptions.noCache;
+  delete fetchOptions.fresh;
+
+  // `_fresh` force le Service Worker à aller sur le réseau (et non à servir sa copie).
+  const url = forceFresh
+    ? key + (key.includes("?") ? "&" : "?") + "_fresh=" + Date.now()
+    : key;
+
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(fetchOptions.headers || {}) },
+    ...fetchOptions,
+  });
+
+  let data = null;
+  const text = await res.text();
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = null; }
+  }
+
+  if (!res.ok) throw new ApiError(data?.error || `Erreur ${res.status}`, res.status);
+
+  // Les réponses partielles ne doivent pas être mises en cache comme définitives.
+  if (cacheable && !data?.partial && !data?.warming) _putCache(key, data);
+  return data;
 }
 
 // On déclare la fonction utilitaire qui exécute les requêtes réseau.
 async function request(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
-  const useCache = method === "GET" && !options.noCache && !options.signal;
   const key = String(url);
+  const policy = _cachePolicy(key);
+  // Un signal ne désactive plus le cache : il annule uniquement la requête froide.
+  const cacheable = method === "GET" && !options.noCache && policy.fresh > 0;
+  const now = Date.now();
 
-  if (useCache) {
+  if (cacheable) {
     const hit = _cache.get(key);
-    if (hit && hit.exp > Date.now()) return _clone(hit.data);
+    if (hit && hit.exp > now) return _clone(hit.data);
+    // Valeur périmée : affichage immédiat + rafraîchissement silencieux en fond.
+    if (hit && hit.staleUntil > now) {
+      _load(key, options, cacheable, policy, true).catch(() => {});
+      return _clone(hit.data);
+    }
     if (_inflight.has(key)) return _clone(await _inflight.get(key));
   }
 
-  const run = (async () => {
-    // On envoie la requête HTTP et on attend la réponse.
-    const res = await fetch(url, {
-      // On définit les en-têtes en fusionnant le type JSON et ceux fournis.
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-      // On ajoute ou on écrase avec les autres options fournies.
-      ...options,
-    // On referme la configuration passée à fetch.
-    });
+  return _load(key, options, cacheable, policy, false);
+}
 
-    // On prépare une variable qui accueillera les données JSON.
-    let data = null;
-    // On lit le corps de la réponse sous forme de texte brut.
-    const text = await res.text();
-    // On traite le corps uniquement s'il n'est pas vide.
-    if (text) {
-      // On tente de convertir le texte reçu en objet JSON.
-      try {
-        // On analyse le JSON et on stocke le résultat dans data.
-        data = JSON.parse(text);
-      // On intercepte une éventuelle erreur de conversion JSON.
-      } catch {
-        // En cas d'échec, on laisse les données à null.
-        data = null;
-      // On referme le bloc catch.
-      }
-    // On referme le test de présence du texte.
-    }
-
-    // On vérifie si la réponse HTTP signale une erreur.
-    if (!res.ok) {
-      // On lève une ApiError avec le message du serveur ou un message par défaut.
-      throw new ApiError(data?.error || `Erreur ${res.status}`, res.status);
-    // On referme le test d'erreur HTTP.
-    }
-
-    if (useCache) _cache.set(key, { exp: Date.now() + _ttlFor(key), data });
-    // On renvoie les données analysées à l'appelant.
-    return data;
-  })();
-
-  if (useCache) {
-    _inflight.set(key, run);
-    try { return _clone(await run); } finally { _inflight.delete(key); }
-  }
-  return run;
-// On referme la fonction request.
+// Déduplique les requêtes concurrentes vers une même clé.
+function _load(key, options, cacheable, policy, background) {
+  if (cacheable && _inflight.has(key)) return _inflight.get(key).then(_clone);
+  // Un rafraîchissement en arrière-plan ne doit pas être annulé par la navigation.
+  const opts = background ? { ...options, signal: undefined } : options;
+  const p = _fetchJson(key, opts, cacheable, policy);
+  if (!cacheable) return p;
+  _inflight.set(key, p);
+  const cleanup = () => { if (_inflight.get(key) === p) _inflight.delete(key); };
+  p.then(cleanup, cleanup);
+  return p.then(_clone);
 }
 
 // On déclare la fonction qui construit une chaîne de paramètres d'URL.
 function qs(params) {
-  // On transforme les paramètres en tableau de paires clé/valeur.
   const parts = Object.entries(params || {})
-    // On retire les valeurs indéfinies, nulles ou vides.
     .filter(([, v]) => v !== undefined && v !== null && v !== "")
-    // On encode chaque paire au format clé=valeur.
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
-  // On assemble la chaîne finale précédée de « ? », ou une chaîne vide.
   return parts.length ? "?" + parts.join("&") : "";
-// On referme la fonction qs.
+}
+
+// Certaines réponses sont volontairement partielles pour s'afficher vite pendant que
+// les sources lentes terminent en arrière-plan : on les complète avec un ou deux appels
+// rapides au cache serveur, sans bloquer le premier rendu.
+async function _complete(url, first, options, isPending, retries = 3) {
+  let data = first;
+  for (let i = 0; i < retries && isPending(data); i++) {
+    if (options?.signal?.aborted) return data;
+    await new Promise((resolve) => setTimeout(resolve, 900 + i * 700));
+    if (options?.signal?.aborted) return data;
+    try {
+      const next = await request(url, { ...options, noCache: true });
+      if (!isPending(next)) {
+        _putCache(url, next);
+        return next;
+      }
+      data = next;
+    } catch {
+      return data;
+    }
+  }
+  return data;
 }
 
 // On expose un objet regroupant tous les appels à l'API.
 export const api = {
-  // On interroge le point de contrôle de santé du serveur.
   health: () => request("/api/health"),
 
-  // On lance une recherche avec les paramètres fournis.
-  search: (params, options = {}) => request("/api/search" + qs(params), options),
-  // On récupère la liste des genres disponibles.
-  genres: () => request("/api/genres"),
-  // On récupère les statistiques globales.
-  stats: () => request("/api/stats"),
+  search: (params, options = {}) => {
+    const url = "/api/search" + qs(params);
+    return request(url, options).then((data) => _complete(url, data, options, (d) => Boolean(d?.partial)));
+  },
+  genres: (options = {}) => request("/api/genres", options),
+  stats: (options = {}) =>
+    request("/api/stats", options).then((data) => _complete("/api/stats", data, options, (d) => Boolean(d?.warming))),
 
-  // On récupère la liste des extensions installées.
-  extensions: () => request("/api/extensions"),
-  // On active ou désactive une extension à partir de son identifiant.
+  extensions: (options = {}) => request("/api/extensions", options),
   toggleExtension: (id, enabled) =>
-    // On envoie une requête PATCH avec le nouvel état d'activation.
-    request(`/api/extensions/${id}`, {
-      // On précise la méthode HTTP à utiliser.
-      method: "PATCH",
-      // On envoie l'état d'activation sérialisé en JSON.
-      body: JSON.stringify({ enabled }),
-    // On referme les options de la requête PATCH.
-    }),
+    request(`/api/extensions/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) })
+      .then((res) => { invalidateCache(); return res; }),
 
-  // On récupère la fiche d'un manga selon sa source et son identifiant.
   manga: (sourceId, mangaId, { signal } = {}) =>
     request(`/api/sources/${sourceId}/mangas/${mangaId}`, { signal }),
-  // On récupère un chapitre précis d'un manga.
-  chapter: (sourceId, mangaId, chapterId, { signal, fresh } = {}) =>
-    // On construit l'URL du chapitre et on lance la requête.
-    request(`/api/sources/${sourceId}/mangas/${mangaId}/chapters/${chapterId}${fresh ? "?refresh=1" : ""}`, { signal }),
+  // Aperçu instantané (depuis le cache serveur) pendant le chargement de la fiche complète.
+  mangaSummary: (sourceId, mangaId, { signal } = {}) =>
+    request(`/api/sources/${sourceId}/mangas/${mangaId}?summary=1`, { signal }),
+  chapter: (sourceId, mangaId, chapterId, { signal, fresh } = {}) => {
+    const url = `/api/sources/${sourceId}/mangas/${mangaId}/chapters/${chapterId}${fresh ? "?refresh=1" : ""}`;
+    if (fresh) invalidateCache(url.split("?")[0]);
+    return request(url, { signal, noCache: Boolean(fresh) });
+  },
 
-  // On demande la création d'un téléchargement CBZ sur une plage de chapitres.
   downloadCbz: (sourceId, mangaId, from, to) =>
-    // On envoie une requête POST avec les bornes de chapitres.
     request(`/api/sources/${sourceId}/mangas/${mangaId}/download`, {
-      // On précise la méthode HTTP POST.
       method: "POST",
-      // On envoie les chapitres de début et de fin en JSON.
       body: JSON.stringify({ from, to }),
-    // On referme les options de la requête de téléchargement.
-    }),
-  // On suit l'état d'avancement d'une tâche via son identifiant.
-  job: (jobId) => request(`/api/jobs/${jobId}`),
+    }).then((res) => { invalidateCache("/api/stats"); return res; }),
 
-  // On récupère le contenu de la bibliothèque CBZ.
+  job: (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}`, { noCache: true }),
+
   library: () => request("/api/library"),
-  // On supprime une entrée de la bibliothèque par son identifiant.
   deleteLibraryEntry: (id) =>
-    // On envoie une requête DELETE sur l'entrée visée.
-    request(`/api/library/${id}`, { method: "DELETE" }),
+    request(`/api/library/${id}`, { method: "DELETE" })
+      .then((res) => { invalidateCache("/api/library"); invalidateCache("/api/stats"); return res; }),
 
-  jobs: () => request("/api/jobs"),
+  jobs: () => request("/api/jobs", { noCache: true }),
   cancelJob: (id) => request(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
-  updates: (limit = 12) => request(`/api/updates?limit=${encodeURIComponent(limit)}`),
-  metrics: () => request("/api/metrics"),
+  updates: (limit = 12, options = {}) => request(`/api/updates?limit=${encodeURIComponent(limit)}`, options),
+  metrics: () => request("/api/metrics", { noCache: true }),
 
-  // On récupère l'état serveur (favoris, historique, progression).
-  getState: () => request("/api/state"),
-  // On envoie une mise à jour partielle de l'état serveur.
+  getState: () => request("/api/state", { noCache: true }),
   putState: (patch) =>
-    // On envoie une requête PUT avec le correctif sérialisé en JSON.
-    request("/api/state", { method: "PUT", body: JSON.stringify(patch) }),
-  // On réinitialise complètement l'état serveur.
-  resetState: () => request("/api/state", { method: "DELETE" }),
-// On referme l'objet api.
+    request("/api/state", { method: "PUT", body: JSON.stringify(patch) })
+      .then((res) => { invalidateCache("/api/stats"); invalidateCache("/api/updates"); return res; }),
+  resetState: () =>
+    request("/api/state", { method: "DELETE" })
+      .then((res) => { invalidateCache(); return res; }),
+
+  invalidateCache,
 };

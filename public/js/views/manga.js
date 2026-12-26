@@ -26,6 +26,25 @@ export async function renderManga({ params, viewRoot, signal }) {
   // Bouton retour vers le catalogue.
   viewRoot.querySelector("[data-back]").addEventListener("click", () => navigate("/catalogue"));
 
+  // Lance l'aperçu instantané (cache de recherche) en parallèle de la fiche complète :
+  // le titre et la couverture s'affichent sans attendre la source distante.
+  let fullLoaded = false;
+  api.mangaSummary(sourceId, mangaId, { signal }).then((summary) => {
+    if (!summary || fullLoaded || signal?.aborted || !viewRoot.isConnected) return;
+    const slot = viewRoot.querySelector("#manga-loading");
+    if (!slot) return;
+    slot.innerHTML = `
+      <div class="novel-hero">
+        <div class="book book-hero"><div class="book-front novel-hero-cover">${heroImage(summary, summary.title)}</div><i class="book-pages" aria-hidden="true"></i></div>
+        <div class="novel-hero-info">
+          <span class="source-pill">${icon("puzzle", 12)} ${escapeHtml(summary.sourceName || sourceId)}</span>
+          <h1>${escapeHtml(summary.title || "")}</h1>
+          ${summary.author ? `<p class="author">par ${escapeHtml(summary.author)}</p>` : ""}
+          <p class="novel-description">Chargement des chapitres…</p>
+        </div>
+      </div>`;
+  }).catch(() => {});
+
   // Variable destinée à contenir les données du manga.
   let manga;
   // Bloc protégé pour le chargement des données.
@@ -34,6 +53,7 @@ export async function renderManga({ params, viewRoot, signal }) {
     manga = await api.manga(sourceId, mangaId, { signal });
   // Gestion d'une fiche introuvable ou en erreur.
   } catch (err) {
+    fullLoaded = true;
     if (signal?.aborted) return;
     // Remplace le chargement par un état vide explicatif.
     viewRoot.querySelector("#manga-loading").outerHTML = emptyState({
@@ -59,6 +79,7 @@ export async function renderManga({ params, viewRoot, signal }) {
   // Nombre de chapitres externes (hébergés chez l'éditeur).
   const externalCount = (manga.chapters || []).length - hostedCount;
 
+  fullLoaded = true;
   if (signal?.aborted) return;
 
   // Injecte le gabarit principal de la fiche (multiligne).

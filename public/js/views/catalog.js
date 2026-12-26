@@ -557,9 +557,9 @@ async function renderShelf() {
   // Récupère en parallèle les mangas populaires et récents.
   const [popular, recent] = await Promise.all([
     // Recherche des mangas les plus populaires.
-    api.search({ sort: "popularity", limit: 16 }).catch(() => ({ results: [] })),
+    api.search({ sort: "popularity", limit: 12 }).catch(() => ({ results: [] })),
     // Recherche des mangas les plus récents.
-    api.search({ sort: "recent", limit: 16 }).catch(() => ({ results: [] })),
+    api.search({ sort: "recent", limit: 12 }).catch(() => ({ results: [] })),
   ]);
 
   // Tableau des onglets du carrousel.

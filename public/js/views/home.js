@@ -11,7 +11,7 @@ const REDUCE_MOTION =
   window.matchMedia &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function renderHome({ viewRoot }) {
+export function renderHome({ viewRoot, signal }) {
   const cleanups = [];
   viewRoot.innerHTML = `
     <section class="home-hero-v2">
@@ -79,8 +79,8 @@ export function renderHome({ viewRoot }) {
   cleanups.push(initHeroMotion(viewRoot));
 
   renderContinue(viewRoot);
-  loadUpdates(viewRoot, reveal);
-  loadHome(viewRoot, reveal, cleanups);
+  loadUpdates(viewRoot, reveal, signal);
+  loadHome(viewRoot, reveal, cleanups, signal);
 
   return { cleanup() { cleanups.forEach((fn) => { try { fn && fn(); } catch {} }); } };
 }
@@ -89,24 +89,32 @@ function statSkeleton(label) {
   return `<div class="home-stat-v2"><strong>…</strong><span>${escapeHtml(label)}</span></div>`;
 }
 
-async function loadHome(viewRoot, reveal, cleanups) {
+async function loadHome(viewRoot, reveal, cleanups, signal) {
   const railsHost = viewRoot.querySelector("#home-rails");
   if (!railsHost) return;
+  const alive = () => viewRoot.isConnected && !signal?.aborted;
 
-  const extPromise = api.extensions().catch(() => ({ installed: [] }));
-  const statsPromise = api.stats().catch(() => null);
-  const popularPromise = api.search({ sort: "popularity", limit: 12 }).catch(() => ({ results: [] }));
-  const recentPromise = api.search({ sort: "recent", limit: 12 }).catch(() => ({ results: [] }));
+  // Toutes les requêtes partent en parallèle : aucune ne bloque le rendu des autres.
+  const extPromise = api.extensions({ signal }).catch(() => ({ installed: [] }));
+  const statsPromise = api.stats({ signal }).catch(() => null);
+  const popularPromise = api.search({ sort: "popularity", limit: 12 }, { signal }).catch(() => ({ results: [] }));
+  const recentPromise = api.search({ sort: "recent", limit: 12 }, { signal }).catch(() => ({ results: [] }));
 
-  Promise.all([extPromise, statsPromise, popularPromise]).then(([extData, stats, popular]) => {
-    if (!viewRoot.isConnected) return;
-    renderStats(viewRoot, stats, extData.installed || [], (popular.results || []).length);
+  // Statistiques dès que extensions + stats sont prêtes (sans attendre les recherches).
+  Promise.all([extPromise, statsPromise]).then(([extData, stats]) => {
+    if (!alive()) return;
+    renderStats(viewRoot, stats, extData.installed || [], 0);
+  });
+
+  // Spotlight dès que la recherche populaire répond.
+  popularPromise.then((popular) => {
+    if (!alive()) return;
     renderSpotlight(viewRoot, popular.results || []);
   });
 
   const sections = [];
   const mountRail = (rail) => {
-    if (!viewRoot.isConnected || !rail || !rail.items.length) return;
+    if (!alive() || !rail || !rail.items.length) return;
     sections.push(rail);
     railsHost.innerHTML = sections.map((r) => railHtml(r)).join("");
     wireRails(railsHost);
@@ -116,23 +124,29 @@ async function loadHome(viewRoot, reveal, cleanups) {
     reveal.scan(railsHost);
   };
 
+  // Rail anime lancé dès que la liste des extensions est connue (en parallèle des autres).
+  const animePromise = extPromise.then((extData) => {
+    const animeSource = (extData.installed || []).find((e) => e.mediaType === "anime" && e.enabled);
+    if (!animeSource) return null;
+    return api.search({ source: animeSource.id, sort: "popularity", limit: 12 }, { signal })
+      .then((animeRail) => ({ animeSource, animeRail }))
+      .catch(() => null);
+  });
+
   const popular = await popularPromise;
-  if (!viewRoot.isConnected) return;
+  if (!alive()) return;
   mountRail({ id:"popular", icon:"sparkle", title:"Tendances du moment", hint:"Les titres les plus suivis en ce moment", items: popular.results || [], href:"#/catalogue?sort=popularity", ranked:true });
 
   const recent = await recentPromise;
-  if (!viewRoot.isConnected) return;
+  if (!alive()) return;
   mountRail({ id:"recent", icon:"clock", title:"Nouveautés", hint:"Fraîchement ajoutés sur les sources", items: recent.results || [], href:"#/catalogue?sort=recent" });
 
-  const extData = await extPromise;
-  const animeSource = (extData.installed || []).find((e) => e.mediaType === "anime" && e.enabled);
-  if (animeSource) {
-    const animeRail = await api.search({ source: animeSource.id, sort: "popularity", limit: 12 }).catch(() => ({ results: [] }));
-    if (!viewRoot.isConnected) return;
-    mountRail({ id:"anime", icon:"play", title:"Anime à regarder", hint:"Streaming intégré, prêt à lancer", items: animeRail.results || [], href:`#/catalogue?source=${encodeURIComponent(animeSource.id)}`, accent:true });
+  const anime = await animePromise;
+  if (anime && alive()) {
+    mountRail({ id:"anime", icon:"play", title:"Anime à regarder", hint:"Streaming intégré, prêt à lancer", items: anime.animeRail.results || [], href:`#/catalogue?source=${encodeURIComponent(anime.animeSource.id)}`, accent:true });
   }
 
-  if (!sections.length && viewRoot.isConnected) {
+  if (!sections.length && alive()) {
     railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Aucune source active</h3><p>Active une extension pour remplir ton accueil avec des mangas et animés.</p><a class="btn btn-primary" href="#/extensions">Ouvrir les extensions</a></div>`;
   }
 }
@@ -202,7 +216,7 @@ function animateCount(el, target) {
   requestAnimationFrame(tick);
 }
 
-async function loadUpdates(viewRoot, reveal) {
+async function loadUpdates(viewRoot, reveal, signal) {
   const slot = viewRoot.querySelector("#home-updates");
   if (!slot) return;
   if (prefs.notifyUpdates === false) return;
@@ -210,8 +224,8 @@ async function loadUpdates(viewRoot, reveal) {
   if (favs.length === 0) return;
 
   try {
-    const res = await api.updates(8);
-    if (!viewRoot.isConnected) return;
+    const res = await api.updates(8, { signal });
+    if (!viewRoot.isConnected || signal?.aborted) return;
     const updates = (res?.updates || []).filter((u) => u.hasUpdate);
     if (!updates.length) return;
     slot.innerHTML = `

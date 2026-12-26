@@ -1,10 +1,10 @@
 /* OptiManga Service Worker (cache app-shell + assets + réponses GET API en stale-while-revalidate) */
-const VERSION = "optimanga-v3";
+const VERSION = "optimanga-v4";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/css/style.css?v=13",
-  "/js/main.js?v=13",
+  "/css/style.css?v=14",
+  "/js/main.js?v=14",
   "/js/router.js",
   "/js/api.js",
   "/js/state.js",
@@ -75,6 +75,16 @@ self.addEventListener("fetch", (event) => {
 
   // API GET: stale-while-revalidate (rapide offline / réseau lent)
   if (url.pathname.startsWith("/api/")) {
+    // Données mutables ou sondage : jamais de réponse périmée du Service Worker.
+    if (
+      url.searchParams.has("_fresh") ||
+      url.pathname === "/api/state" ||
+      url.pathname === "/api/metrics" ||
+      url.pathname.startsWith("/api/jobs")
+    ) {
+      event.respondWith(fetch(req).catch(() => new Response('{"error":"Hors connexion"}', { status: 503, headers: { "Content-Type": "application/json" } })));
+      return;
+    }
     event.respondWith(staleWhileRevalidate(req));
     return;
   }

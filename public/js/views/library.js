@@ -139,7 +139,7 @@ export async function renderLibrary({ viewRoot }) {
     });
   }
 
-  await load();
-  await loadJobs();
+  // Les deux appels sont locaux et indépendants : on les lance en parallèle.
+  await Promise.all([load(), loadJobs()]);
   return { cleanup() { clearTimeout(pollTimer); } };
 }

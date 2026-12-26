@@ -1,11 +1,11 @@
 // OptiManga — point d'entrée de l'application
 
 // On importe les fonctions du routeur pour enregistrer et démarrer les routes.
-import { registerRoutes, startRouting } from "./router.js";
+import { registerRoutes, startRouting, requestRender } from "./router.js";
 // On importe l'installation du repli automatique des couvertures.
 import { installCoverFallback } from "./ui.js";
 // On importe les préférences, leur sauvegarde et le chargement de l'état serveur.
-import { prefs, savePrefs, loadServerState } from "./state.js";
+import { prefs, savePrefs, loadServerState, serverState } from "./state.js";
 // On importe la vue de la page d'accueil.
 import { renderHome } from "./views/home.js";
 // On importe la vue du catalogue manga.
@@ -135,16 +135,22 @@ if (sidebar) sidebar.addEventListener("click", (e) => {
 // On referme la fonction de clic sur la barre latérale.
 });
 
-// ---- Démarrage
+// ---- Démarrage : l'interface s'affiche sans attendre le chargement de l'état serveur
 installCoverFallback();
+applyTheme();
+bindOfflineBanner();
+startRouting();
+registerServiceWorker();
+
+// Si la première vue a été rendue avant l'arrivée de l'état serveur, on la rafraîchit.
+const stateLoadedBeforeRender = serverState._loaded;
 loadServerState()
-  .catch((err) => console.error("Chargement de l'état serveur impossible :", err))
-  .finally(() => {
-    applyTheme();
-    bindOfflineBanner();
-    startRouting();
-    registerServiceWorker();
-  });
+  .then(() => {
+    window.dispatchEvent(new CustomEvent("nh:state"));
+    const stateViews = ["/", "/catalogue", "/favorites", "/history", "/settings"];
+    if (!stateLoadedBeforeRender && stateViews.includes(window.__lastPath)) requestRender();
+  })
+  .catch((err) => console.error("Chargement de l'état serveur impossible :", err));
 
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
