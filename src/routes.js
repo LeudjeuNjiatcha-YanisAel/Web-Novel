@@ -24,11 +24,11 @@ const cache = require("./cache");
 const jobs = require("./jobs");
 const crypto = require("crypto");
 
-// Petit cache "stale-while-revalidate" pour les recherches (les sources distantes sont lentes).
-const searchCache = new Map();
+// Cache "stale-while-revalidate" pour les recherches (les sources distantes sont lentes).
 const SEARCH_FRESH_MS = 90_000;
 const SEARCH_STALE_MS = 10 * 60_000;
-const inflightSearch = new Map();
+const SEARCH_ERROR_MS = 60_000; // évite de relancer une source en panne à chaque requête
+const SEARCH_FAST_MS = 1_500;   // borne avant de répondre : les sources lentes finissent en fond
 
 // Crée le routeur Express de ce module.
 const router = express.Router();
@@ -96,59 +96,84 @@ function withTimeout(promise, ms, label) {
 // Ferme la fonction.
 }
 
-// Laisse plus de temps à MangaDex (retry interne 3 × 20 s) qu'aux sources légères.
+// Laisse plus de temps à MangaDex (throttle + retry interne) qu'aux sources légères.
 function sourceTimeout(source) {
-  return String(source?.id || "").startsWith("mangadex") ? 45_000 : 15_000;
+  return String(source?.id || "").startsWith("mangadex") ? 10_000 : 6_000;
 // Ferme la fonction.
 }
 
-// Déclare la fonction de recherche sur une source, avec cache.
-async function searchSource(source, query, options) {
+// Déclare la fonction de recherche sur une source, avec cache stale-while-revalidate.
+// `fast` borne l'attente sur un catalogue multi-sources : la source lente continue
+// en arrière-plan et alimente le cache pour les requêtes suivantes.
+async function searchSource(source, query, options, { fast = false } = {}) {
   const key = `s:${source.id}:${query}:${options.genre}:${options.status}:${options.sort}:${options.limit}:${options.offset}`;
+  const hit = cache.entry(key);
   const now = Date.now();
-  const hit = searchCache.get(key);
-  if (hit && (now - hit.at) < SEARCH_FRESH_MS) return hit.value;
-
-  const fetchFresh = () => timed("bySource", source.id, () =>
-    withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
-  ).then((value) => { searchCache.set(key, { at: Date.now(), value }); return value; });
-
-  if (hit && (now - hit.at) < SEARCH_STALE_MS) {
-    if (!inflightSearch.has(key)) {
-      const p = fetchFresh().catch(() => hit.value).finally(() => inflightSearch.delete(key));
-      inflightSearch.set(key, p);
-    }
+  // Valeur fraîche : retour immédiat
+  if (hit && hit.expires > now) {
+    if (hit.error) throw hit.error;
+    return hit.value;
+  }
+  // Valeur périmée : on l'affiche tout de suite et on rafraîchit en fond
+  if (hit && !hit.error && hit.staleUntil > now) {
+    fetchFresh().catch(() => {});
     return hit.value;
   }
 
-  if (inflightSearch.has(key)) return inflightSearch.get(key);
-  const p = fetchFresh().finally(() => inflightSearch.delete(key));
-  inflightSearch.set(key, p);
-  return p;
+  // Cache froid : une seule requête amont par clé, avec mise en cache des succès et des erreurs
+  const p = fetchFresh();
+  if (!fast) return p;
+  try {
+    return await withTimeout(p, SEARCH_FAST_MS, source.name);
+  } catch (err) {
+    // Source trop lente : ignorée dans cette réponse, mais son chargement se poursuit en fond
+    if (err.status === 504) return null;
+    throw err;
+  }
+
+  function fetchFresh() {
+    return cache.dedupe(key, () =>
+      timed("bySource", source.id, () =>
+        withTimeout(Promise.resolve(source.search(query, options)), sourceTimeout(source), source.name)
+      )
+        .then((value) => cache.set(key, value, SEARCH_FRESH_MS, SEARCH_STALE_MS))
+        .catch((err) => { cache.setError(key, err, SEARCH_ERROR_MS); throw err; })
+    );
+  }
+}
+
+// Récupère un aperçu d'un manga depuis les résultats de recherche déjà en cache,
+// pour afficher la fiche immédiatement pendant que la source charge les chapitres.
+function summaryFromSearch(source, mangaId) {
+  return cache.find(`s:${source.id}:`, (value) => {
+    const list = Array.isArray(value) ? value : value && Array.isArray(value.results) ? value.results : [];
+    return list.find((m) => String(m?.id) === String(mangaId)) || null;
+  });
 }
 
 // Déclare la fonction de récupération des infos manga, avec cache.
-async function mangaInfo(source, mangaId) {
-  // Met en cache les infos manga pendant 5 minutes.
-  return withTimeout(
-    cache.wrap(`i:${source.id}:${mangaId}`, 300_000, () => source.getMangaInfo(mangaId)),
-    sourceTimeout(source),
-    source.name
+function mangaInfo(source, mangaId) {
+  // Frais 5 min, périmé réutilisable 30 min, erreur mémorisée 30 s.
+  return cache.staleWrap(
+    `i:${source.id}:${mangaId}`,
+    300_000,
+    30 * 60_000,
+    () => withTimeout(Promise.resolve(source.getMangaInfo(mangaId)), sourceTimeout(source), source.name),
+    30_000
   );
 // Ferme la fonction.
 }
 
 // Déclare la fonction de récupération des pages d'un chapitre, avec cache.
-async function chapterPages(source, mangaId, chapterId) {
-  // Met en cache les pages du chapitre 8 minutes (les URL signées MangaDex expirent à 15 min).
-  return withTimeout(
-    cache.wrap(`c:${source.id}:${mangaId}:${chapterId}`, 480_000, () =>
-      // Récupère les pages auprès de la source.
-      source.getChapterPages(mangaId, chapterId)
-    // Ferme l'appel de fonction ouvert.
-    ),
-    sourceTimeout(source),
-    source.name
+function chapterPages(source, mangaId, chapterId) {
+  // Met en cache les pages du chapitre 8 minutes (les URL signées MangaDex expirent à 15 min),
+  // et reste utilisable jusqu'à 30 min en stale-while-revalidate.
+  return cache.staleWrap(
+    `c:${source.id}:${mangaId}:${chapterId}`,
+    480_000,
+    30 * 60_000,
+    () => withTimeout(Promise.resolve(source.getChapterPages(mangaId, chapterId)), sourceTimeout(source), source.name),
+    30_000
   );
 // Ferme la fonction.
 }
@@ -167,24 +192,21 @@ function normalizeSearch(out, fallbackTotal) {
 
 // Déclare la fonction qui récupère tous les mangas de toutes les sources.
 async function allMangas() {
-  // Met en cache la liste complète des mangas pendant 60 secondes.
-  return cache.wrap("all:mangas", 60_000, async () => {
+  // Stale-while-revalidate : statistics instantanées dès que le catalogue a été chargé une fois.
+  // Partage le cache de recherche avec /search pour ne pas interroger deux fois les sources.
+  return cache.staleWrap("all:mangas", 60_000, 10 * 60_000, async () => {
     // Lance les recherches de toutes les sources en parallèle.
     const perSource = await Promise.allSettled(
-      // Ouvre un nouveau bloc de code.
       registry.enabled().map(async (s) => {
-        // Interroge la source sans filtre (catalogue complet).
-        const out = await withTimeout(s.search("", {}), sourceTimeout(s), s.name);
+        // Interroge la source sans filtre (catalogue complet), sans bloquer sur les sources lentes.
+        const out = await searchSource(s, "", { genre: "all", status: "all", sort: "relevance", limit: 100, offset: 0 }, { fast: true });
         // Normalise et annote chaque résultat avec l'identifiant de sa source.
-        return normalizeSearch(out, 0).results.map((n) => ({ sourceId: s.id, sourceName: s.name, ...n }));
-      // Ferme la fonction fléchée (callback) et l'appel associé.
+        return out ? normalizeSearch(out, 0).results.map((n) => ({ sourceId: s.id, sourceName: s.name, ...n })) : [];
       })
-    // Ferme l'appel de fonction ouvert.
     );
     // Aplatit les listes de résultats de toutes les sources.
     return perSource.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-  // Ferme la fonction fléchée (callback) et l'appel associé.
-  });
+  }, 30_000);
 // Ferme la fonction.
 }
 
@@ -369,7 +391,7 @@ router.get("/metrics", (req, res) => {
     errors: metrics.errors,
     byRoute: metrics.byRoute,
     bySource: metrics.bySource,
-    cache: { searchEntries: searchCache.size, inflight: inflightSearch.size },
+    cache: cache.stats(),
     jobs: jobs.list().slice(0, 10),
   });
 });
@@ -392,39 +414,42 @@ router.get("/updates", async (req, res, next) => {
     const favorites = Array.isArray(db.get("favorites")) ? db.get("favorites") : [];
     const limit = Math.min(30, Math.max(1, Number(req.query.limit) || 12));
     const targets = favorites.slice(0, limit);
-    const checks = await Promise.allSettled(targets.map(async (fav) => {
-      const source = registry.get(String(fav.sourceId));
-      const info = await mangaInfo(source, fav.mangaId);
-      const latest = Number(info?.chapterCount || (info?.chapters || []).length || 0);
-      const seen = Number(fav?.seenChapterCount ?? fav?.chapterCount ?? 0);
-      return {
-        sourceId: fav.sourceId,
-        mangaId: fav.mangaId,
-        title: info?.title || fav.title,
-        cover: info?.cover || fav.cover,
-        latestChapterCount: latest,
-        seenChapterCount: seen,
-        hasUpdate: latest > seen,
-        delta: Math.max(0, latest - seen),
-      };
-    }));
-    const updates = checks
-      .filter((r) => r.status === "fulfilled")
-      .map((r) => r.value)
-      .filter((u) => u.hasUpdate)
-      .sort((a,b) => b.delta - a.delta);
-    res.json({ count: updates.length, updates });
+    // La clé inclut les compteurs vus : marquer une nouveauté comme lue invalide le résultat.
+    const signature = targets.map((f) => `${f.sourceId}:${f.mangaId}:${f?.seenChapterCount ?? f?.chapterCount ?? 0}`).join("|");
+    const result = await cache.staleWrap(`updates:${limit}:${signature}`, 60_000, 10 * 60_000, async () => {
+      const checks = await Promise.allSettled(targets.map(async (fav) => {
+        const source = registry.get(String(fav.sourceId));
+        const info = await mangaInfo(source, fav.mangaId);
+        const latest = Number(info?.chapterCount || (info?.chapters || []).length || 0);
+        const seen = Number(fav?.seenChapterCount ?? fav?.chapterCount ?? 0);
+        return {
+          sourceId: fav.sourceId,
+          mangaId: fav.mangaId,
+          title: info?.title || fav.title,
+          cover: info?.cover || fav.cover,
+          latestChapterCount: latest,
+          seenChapterCount: seen,
+          hasUpdate: latest > seen,
+          delta: Math.max(0, latest - seen),
+        };
+      }));
+      const updates = checks
+        .filter((r) => r.status === "fulfilled")
+        .map((r) => r.value)
+        .filter((u) => u.hasUpdate)
+        .sort((a,b) => b.delta - a.delta);
+      return { count: updates.length, updates };
+    }, 30_000);
+    res.json(result);
   } catch (err) { next(err); }
 });
 
 // Définit la route GET /stats des statistiques.
+// Les compteurs locaux sont toujours instantanés ; les totaux du catalogue viennent
+// du cache partagé avec /search, et sont réchauffés en arrière-plan si absents.
 router.get("/stats", async (req, res, next) => {
   // Ouvre un nouveau bloc de code.
   try {
-    // Récupère tous les mangas (avec cache).
-    const mangas = await allMangas();
-    // Calcule le nombre total de chapitres.
-    const chapters = mangas.reduce((sum, n) => sum + (n.chapterCount || 0), 0);
     // Récupère les données de progression.
     const progress = db.get("progress") || {};
     // Compteur du nombre de chapitres lus.
@@ -435,6 +460,14 @@ router.get("/stats", async (req, res, next) => {
       readChapters += (entry.read || []).length;
     // Ferme la boucle for.
     }
+    // Lit le catalogue depuis le cache (sans attendre les sources lentes).
+    const hit = cache.entry("all:mangas");
+    const warming = !hit || (!hit.error && hit.value === undefined);
+    // Réchauffe le catalogue en arrière-plan pour les prochaines requêtes.
+    if (warming) allMangas().catch(() => {});
+    const mangas = !warming && !hit.error ? hit.value : [];
+    // Calcule le nombre total de chapitres.
+    const chapters = mangas.reduce((sum, n) => sum + (n.chapterCount || 0), 0);
     // Compte les favoris.
     const favorites = (db.get("favorites") || []).length;
     // Compte les entrées de la bibliothèque.
@@ -455,6 +488,8 @@ router.get("/stats", async (req, res, next) => {
       readChapters,
       // Nombre de téléchargements effectués.
       downloads: db.get("stats").downloads || 0,
+      // Indique que les totaux du catalogue seront affinés au prochain appel.
+      warming,
     // Ferme le bloc (callback) et l'appel associé.
     });
   // Ferme le bloc try puis ouvre le bloc catch (erreur).
@@ -500,12 +535,12 @@ router.patch("/extensions/:id", (req, res, next) => {
 // Ferme la fonction fléchée (callback) et l'appel associé.
 });
 
-// Définit la route GET /genres listant les genres.
+// Définit la route GET /genres listant les genres (cache mémoire, invalidé au changement d'extension).
 router.get("/genres", async (req, res, next) => {
   // Ouvre un nouveau bloc de code.
   try {
     // Renvoie les genres disponibles.
-    res.json(await registry.genres());
+    res.json(await cache.staleWrap("genres", 10 * 60_000, 60 * 60_000, () => registry.genres(), 30_000));
   // Ferme le bloc try puis ouvre le bloc catch (erreur).
   } catch (err) {
     // Transmet l'erreur au middleware de gestion d'erreurs.
@@ -542,6 +577,8 @@ router.get("/search", async (req, res, next) => {
     let total;
     // Indique si la source gère la pagination.
     let paginated = false;
+    // Indique si certaines sources sont encore en cours de chargement en arrière-plan.
+    let partial = false;
 
     // Cas d'une recherche sur toutes les sources.
     if (source === "all") {
@@ -563,15 +600,21 @@ router.get("/search", async (req, res, next) => {
       // Ferme le bloc conditionnel if puis ouvre le bloc else.
       } else {
         // Interroge assez de résultats par source pour pouvoir paginer l'agrégat côté serveur.
+        // Mode « fast » : une source lente ne bloque pas le rendu, elle continue en arrière-plan
+        // et son résultat sera disponible immédiatement pour la requête suivante.
         const perSourceLimit = 100;
         const perSource = await Promise.allSettled(
           sources.map((s) =>
-            searchSource(s, String(q), { ...options, limit: perSourceLimit, offset: 0 }).then((value) => ({ source: s, value }))
+            searchSource(s, String(q), { ...options, limit: perSourceLimit, offset: 0 }, { fast: true })
+              .then((value) => {
+                if (value === null) partial = true;
+                return { source: s, value };
+              })
           )
         );
         // Concatène les résultats de toutes les sources, annotés de leur origine.
         const candidates = perSource.flatMap((r) =>
-          r.status === "fulfilled"
+          r.status === "fulfilled" && r.value.value
             ? normalizeSearch(r.value.value, 0).results.map((m) => ({
                 ...m,
                 sourceId: m.sourceId || r.value.source.id,
@@ -621,7 +664,7 @@ router.get("/search", async (req, res, next) => {
     }
 
     // Renvoie un objet JSON en réponse.
-    res.json({ count: results.length, total, paginated, results });
+    res.json({ count: results.length, total, paginated, partial, results });
   // Ferme le bloc try puis ouvre le bloc catch (erreur).
   } catch (err) {
     // Transmet l'erreur au middleware de gestion d'erreurs.
@@ -641,6 +684,13 @@ router.get("/sources/:sourceId/mangas/:mangaId", async (req, res, next) => {
   try {
     // Récupère la source indiquée dans l'URL.
     const source = registry.get(req.params.sourceId);
+    // Aperçu instantané issu du cache de recherche (fiche complète chargée ensuite par le client).
+    if (String(req.query.summary || "") === "1") {
+      const hit = cache.entry(`i:${source.id}:${req.params.mangaId}`);
+      if (hit && !hit.error && hit.expires > Date.now()) return res.json(hit.value);
+      const summary = summaryFromSearch(source, req.params.mangaId);
+      return res.json(summary ? { ...summary, sourceId: source.id, sourceName: source.name, summary: true } : null);
+    }
     // Renvoie les infos du manga demandé.
     res.json(await mangaInfo(source, req.params.mangaId));
   // Ferme le bloc try puis ouvre le bloc catch (erreur).

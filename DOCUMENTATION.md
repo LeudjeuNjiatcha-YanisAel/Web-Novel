@@ -91,8 +91,10 @@ src/routes.js
   `status` via `httpError(status, message)` (`extension/utils.js`). Le gestionnaire
   d'erreurs d'Express (`src/app.js`) les transforme en `{ error: message }` avec le bon
   code.
-- **Cache** : `cache.wrap(clé, ttl, producer)` renvoie la valeur mémoïsée si présente,
-  sinon exécute la fonction asynchrone et la stocke.
+- **Cache** : `cache.wrap(clé, ttl, producer)` déduplique les appels concurrents ;
+  `cache.staleWrap(clé, freshMs, staleMs, producer, errorTtlMs)` sert immédiatement une
+  valeur périmée pendant qu'elle se rafraîchit en arrière-plan et mémorise brièvement les
+  erreurs pour éviter de relancer une source en panne.
 - **Fonctions `async`** : les méthodes des sources sont toutes asynchrones et peuvent
   rejeter une erreur décorée par `httpError`.
 
@@ -176,15 +178,19 @@ Cœur de l'API REST. C'est le fichier le plus dense du backend.
 - `STATE_KEYS = ["favorites", "history", "progress"]` : clés d'état modifiables via
   l'API.
 - `ensureDownloadsDir()` : crée `DOWNLOADS_DIR` si absent (avant d'écrire un CBZ).
-- `searchSource(source, query, options)` : mémoïse (`cache.wrap`) la recherche pendant
-  **60 s**, clé construite sur `id + query + genre + status + sort + limit + offset`.
-- `mangaInfo(source, mangaId)` : mémoïse la fiche pendant **300 s**.
-- `chapterPages(source, mangaId, chapterId)` : mémoïse les pages pendant **900 s**.
+- `searchSource(source, query, options, { fast })` : cache SWR (**90 s** frais / **10 min**
+  périmé), dédupliqué, avec erreurs mémorisées **60 s**. En mode `fast` (recherche
+  multi-sources), les sources dépassant **1,5 s** sont ignorées dans la réponse mais
+  poursuivent leur chargement en fond (`partial: true` déclenche un complément côté client).
+- `mangaInfo(source, mangaId)` : SWR **300 s** frais / **30 min** périmé (erreur **30 s**).
+- `chapterPages(source, mangaId, chapterId)` : SWR **480 s** frais / **30 min** périmé.
+- `summaryFromSearch(source, mangaId)` : aperçu instantané (`?summary=1`) issu des
+  résultats de recherche en cache pendant le chargement de la fiche complète.
 - `normalizeSearch(out, fallbackTotal)` : uniformise le retour d'un `search` de source
   en `{ results, total }` (accepte un tableau brut ou un objet `{ results, total }`).
-- `allMangas()` : mémoïse 60 s la concaténation des recherches « vides » (`search("")`)
-  de toutes les sources **actives**, en ajoutant `sourceId` à chaque item. Sert aux
-  statistiques.
+- `allMangas()` : SWR **60 s** sur la concaténation des recherches de toutes les sources
+  **actives**, partageant le cache de `/search`. `/stats` lit ce cache sans bloquer et
+  déclenche un réchauffement en arrière-plan (`warming: true`).
 
 **Proxy d'images** (`GET /api/image?url=…&vwt=…&k=…`)
 

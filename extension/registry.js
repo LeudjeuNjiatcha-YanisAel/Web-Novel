@@ -170,35 +170,32 @@ class ExtensionRegistry {
   // Fermeture de la méthode enabled.
   }
 
-  // Agrège les genres de toutes les sources actives (sans doublons).
+  // Agrège les genres de toutes les sources actives (sans doublons), en parallèle.
   async genres() {
     // Ensemble des genres uniques.
     const set = new Set();
-    // Parcourt chaque source active.
-    for (const s of this.enabled()) {
-      try {
-        // Si la source expose une méthode getGenres().
-        if (typeof s.getGenres === "function") {
-          // Ajoute chaque genre retourné par getGenres().
-          for (const g of (await s.getGenres()) || []) set.add(g);
-        // Sinon, si la source expose une méthode genres().
-        } else if (typeof s.genres === "function") {
-          // Ajoute chaque genre retourné par genres().
-          for (const g of (await s.genres()) || []) set.add(g);
-        // Sinon (genres est un simple tableau).
-        } else {
-          // Ajoute chaque genre du tableau s.genres.
-          for (const g of s.genres || []) set.add(g);
-        // Fermeture du bloc alternatif.
-        }
-      // Fermeture du bloc try puis ouverture du bloc catch.
-      } catch (err) {
-        // Une source en échec ne doit pas priver le catalogue de ses genres.
-        console.warn(`[extensions] genres indisponibles pour ${s.id} :`, err.message);
-      // Fermeture du bloc catch.
-      }
-    // Fermeture de la boucle for sur les sources.
-    }
+    const sources = this.enabled();
+    // Interroge toutes les sources simultanément avec une borne courte :
+    // une source lente ne bloque pas les genres des autres.
+    const lists = await Promise.allSettled(sources.map(async (s) => {
+      const read = async () => {
+        if (typeof s.getGenres === "function") return (await s.getGenres()) || [];
+        if (typeof s.genres === "function") return (await s.genres()) || [];
+        return s.genres || [];
+      };
+      const result = Promise.resolve().then(read);
+      let timer;
+      const bounded = Promise.race([
+        result,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("délai dépassé")), 2500); }),
+      ]);
+      try { return await bounded; } finally { clearTimeout(timer); }
+    }));
+    // Réunit les genres obtenus ; une source en échec ne prive pas le catalogue des siens.
+    lists.forEach((r, i) => {
+      if (r.status === "fulfilled") for (const g of r.value) set.add(g);
+      else console.warn(`[extensions] genres indisponibles pour ${sources[i].id} :`, r.reason?.message);
+    });
     // Trie les genres par ordre alphabétique français.
     return [...set].sort((a, b) => a.localeCompare(b, "fr"));
   // Fermeture de la méthode genres.
