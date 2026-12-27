@@ -22,6 +22,16 @@ export function renderHome({ viewRoot, signal }) {
         <div class="home-v2-mesh"></div>
         <div class="home-v2-grid"></div>
         <div class="home-v2-vignette"></div>
+        <div class="home-anime-fx" id="home-anime-fx">
+          <div class="home-anime-burst"></div>
+          <div class="home-anime-burst home-anime-burst-b"></div>
+          <div class="home-anime-burst home-anime-burst-c"></div>
+          <div class="home-anime-speedlines"></div>
+          <div class="home-anime-speedlines home-anime-speedlines-b"></div>
+          <div class="home-anime-scan"></div>
+          <div class="home-anime-scan home-anime-scan-b"></div>
+          <div class="home-anime-particles" id="home-anime-particles"></div>
+        </div>
       </div>
 
       <div class="home-v2-wrap">
@@ -78,6 +88,7 @@ export function renderHome({ viewRoot, signal }) {
   reveal.scan();
   cleanups.push(() => reveal.destroy());
   cleanups.push(initHeroMotion(viewRoot));
+  cleanups.push(initAnimeFx(viewRoot));
 
   renderContinue(viewRoot);
   loadUpdates(viewRoot, reveal, signal);
@@ -173,7 +184,7 @@ async function loadHome(viewRoot, reveal, cleanups, signal) {
 function renderSpotlight(viewRoot, items, state = {}) {
   const host = viewRoot.querySelector("#home-spotlight");
   if (!host) return;
-  const picks = (items || []).filter((m) => m && m.cover).slice(0, 5);
+  const picks = (items || []).filter((m) => m && (m.cover || m.title)).slice(0, 5);
   if (!picks.length) return;
   state.dispose?.();
   state.dispose = null;
@@ -442,6 +453,74 @@ function initHeroMotion(viewRoot) {
   hero.addEventListener("mousemove", onMove);
   hero.addEventListener("mouseleave", onLeave);
   return () => { hero.removeEventListener("mousemove", onMove); hero.removeEventListener("mouseleave", onLeave); if (raf) cancelAnimationFrame(raf); };
+}
+
+/** Couche FX anime : particules, rafales de speedlines, scan lumineux. */
+function initAnimeFx(viewRoot) {
+  const host = viewRoot.querySelector("#home-anime-particles");
+  const hero = viewRoot.querySelector(".home-hero-v2");
+  if (!host || !hero || reduceMotion()) return () => {};
+
+  // Particules flottantes (pétales/étoiles) — plus nombreuses pour remplir le hero.
+  const symbols = ["✦", "✧", "◆", "✶", "•", "✺", "⭑"];
+  const count = 32;
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement("i");
+    p.className = "anime-particle";
+    p.textContent = symbols[i % symbols.length];
+    const size = 10 + Math.random() * 16;
+    const left = Math.random() * 100;
+    const dur = 8 + Math.random() * 10;
+    const delay = -Math.random() * dur; // départ étalé
+    const drift = (Math.random() - 0.5) * 140;
+    const hue = i % 4 === 0 ? "var(--accent)" : (i % 4 === 1 ? "var(--violet)" : (i % 4 === 2 ? "var(--cyan)" : "var(--rose)"));
+    p.style.cssText = `left:${left.toFixed(2)}%;font-size:${size.toFixed(1)}px;color:${hue};--dur:${dur.toFixed(2)}s;--delay:${delay.toFixed(2)}s;--drift:${drift.toFixed(1)}px;opacity:${(0.28 + Math.random()*0.4).toFixed(2)}`;
+    frag.appendChild(p);
+  }
+  host.appendChild(frag);
+
+  // Rafales de "speedlines" façon anime : périodiques + renforcées au survol.
+  let burstTimer = null;
+  const speeds = [...hero.querySelectorAll(".home-anime-speedlines")];
+  function triggerBurst() {
+    speeds.forEach((el, idx) => {
+      setTimeout(() => {
+        el.classList.remove("burst");
+        void el.offsetWidth; // reflow pour rejouer l'animation
+        el.classList.add("burst");
+      }, idx * 120);
+    });
+  }
+  function startAutoBurst() { if (burstTimer) return; triggerBurst(); burstTimer = setInterval(triggerBurst, 3200); }
+  function stopAutoBurst() { clearInterval(burstTimer); burstTimer = null; speeds.forEach((el) => el.classList.remove("burst")); }
+  const onEnter = () => { stopAutoBurst(); triggerBurst(); burstTimer = setInterval(triggerBurst, 1600); };
+  const onLeave = () => { stopAutoBurst(); startAutoBurst(); };
+  hero.addEventListener("mouseenter", onEnter);
+  hero.addEventListener("mouseleave", onLeave);
+  startAutoBurst();
+
+  // Pause des animations quand l'onglet est masqué (perf/batterie).
+  function onVis() { hero.classList.toggle("fx-paused", document.hidden); }
+  document.addEventListener("visibilitychange", onVis);
+
+  // Intersection: pause si le hero n'est plus visible.
+  let io = null;
+  if ("IntersectionObserver" in window) {
+    io = new IntersectionObserver((entries) => {
+      hero.classList.toggle("fx-offscreen", !entries[0]?.isIntersecting);
+    }, { threshold: 0.05 });
+    io.observe(hero);
+  }
+
+  return () => {
+    stopAutoBurst();
+    hero.removeEventListener("mouseenter", onEnter);
+    hero.removeEventListener("mouseleave", onLeave);
+    document.removeEventListener("visibilitychange", onVis);
+    if (io) io.disconnect();
+    host.innerHTML = "";
+  };
 }
 
 function createReveal(viewRoot) {
