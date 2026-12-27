@@ -683,34 +683,36 @@ déchiffrement `encryptionKey` (que le proxy utilisera pour XOR + en-tête).
 
 ### `extension/sources/animesama.js`
 
-Source **Anime-Sama** (scraping `anime-sama.to` — animes VF/VOSTFR).
+Source **Anime-Sama** (scraping `anime-sama.tv` — animes VF/VOSTFR). Le domaine historique
+`anime-sama.to` redirige vers `anime-sama.tv`, et les lecteurs ne sont plus publiés en clair :
+chaque épisode contient des repères `lien:<id>` résolus à la demande via `/api/lien.php`.
 
 - `LANG_ORDER` (préférence VF avant VOSTFR) / `LANG_LABEL`, `rank(lang)`.
 - Helpers HTML : `decodeEntities`, `cleanText`, `seasonStart` (déduit le 1er épisode d'un
   nom « Épisode X à Y »).
 - `mapLimit` : `mapPool` local (concurrence bornée).
-- `request(url, { method, body, allow404 })` : `fetch` avec UA/Referer, timeout,
+- `request(url, { method, body, allow404, referer })` : `fetch` avec UA/Referer, timeout,
   gestion 404 optionnelle.
-- `parsePlayerArrays(js)` : parse les `var epsN = [...]` d'un `episodes.js` et trie par
-  numéro (pour que `eps1` soit en premier).
-- `HOST_RANK`/`hostInfo` : note la **fiabilité** des lecteurs tiers (Uqload et Smoothpre
-  en tête, Sendvid en bas…).
-- `preferredPlayers(arrays, i)` : tous les lecteurs de l'épisode `i`, dédoublonnés et
-  triés par fiabilité. `playerFor` renvoie le meilleur.
-- `isPlayable(url)`/`rankPlayers(players)` : teste en direct (GET rapide, cache 10 min) et
-  place les liens manifestement morts en dernier.
+- `parseSeason(html)` : parse les `var epsN = [...]`, `var epsJeton` et `var epsMeta` d'une
+  page de saison.
+- `HOST_RANK`/`hostInfo` : note la **fiabilité** des lecteurs tiers (Uqload, Smoothpre,
+  Vidmoly, Voe, Ansembed…).
+- `preferredPlayers(arrays, i, meta)` : tous les lecteurs de l'épisode `i`, dédoublonnés et
+  triés par fiabilité (lecteurs marqués HS en dernier).
+- `resolveLink(url, page, seasonUrl)` : résout `lien:<id>` via `/api/lien.php?j=<epsJeton>&l=<id>`
+  (cache mémoire 10 min, rechargement unique si le jeton a expiré) en URL d'embed directe.
 
-**`search(query, options)`** : `_searchSite` (POST `fetch.php`) ou `_browse` (page
-catalogue), filtre par genre si fourni, trie par titre si demandé, pagine.
+**`search(query, options)`** : `_searchSite` (POST `/template-php/defaut/fetch.php`) ou
+`_browse` (cartes `as-carte-oeuvre` du catalogue), trie par titre si demandé, pagine.
 
 **`getMangaInfo(mangaId)`** : charge `/catalogue/{slug}/` ; parse titre, titre alternatif,
 description, couverture, genres ; `_seasons` (panneaux `panneauAnime(...)`) ; détecte les
-langues réellement dispo (`_availableLangs` sonde `episodes.js`) ; construit les
-chapitres (`_buildChapters`).
+langues réellement dispo (`_availableLangs` sonde les pages de saison) ; construit les
+chapitres (`_buildChapters`) sans résoudre les vidéos à l'avance.
 
-**`getChapterPages(mangaId, chapterId)`** : `chapterId` = `dir~lang~index` ; recharge
-`episodes.js`, ordonne les lecteurs (vivants d'abord), renvoie `players` +
-`externalUrl` (premier lecteur) pour l'iframe intégrée.
+**`getChapterPages(mangaId, chapterId)`** : `chapterId` = `dir~lang~num` ; résout jusqu'à
+5 lecteurs en parallèle, renvoie `players` + `externalUrl` (premier lecteur) pour l'iframe
+intégrée.
 
 ### `extension/sources/anilist.js`
 
