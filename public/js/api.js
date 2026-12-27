@@ -111,8 +111,9 @@ async function request(url, options = {}) {
 // Déduplique les requêtes concurrentes vers une même clé.
 function _load(key, options, cacheable, policy, background) {
   if (cacheable && _inflight.has(key)) return _inflight.get(key).then(_clone);
-  // Un rafraîchissement en arrière-plan ne doit pas être annulé par la navigation.
-  const opts = background ? { ...options, signal: undefined } : options;
+  // Les GET mis en cache (SWR) ne sont jamais annulés par la navigation : sans cela,
+  // un re-rendu au démarrage ferait échouer la requête dédupliquée partagée avec lui.
+  const opts = background || cacheable ? { ...options, signal: undefined } : options;
   const p = _fetchJson(key, opts, cacheable, policy);
   if (!cacheable) return p;
   _inflight.set(key, p);
@@ -134,6 +135,7 @@ function qs(params) {
 // rapides au cache serveur, sans bloquer le premier rendu.
 async function _complete(url, first, options, isPending, retries = 3) {
   let data = first;
+  if (isPending(data)) options?.onPartial?.(data);
   for (let i = 0; i < retries && isPending(data); i++) {
     if (options?.signal?.aborted) return data;
     await new Promise((resolve) => setTimeout(resolve, 900 + i * 700));
@@ -145,6 +147,7 @@ async function _complete(url, first, options, isPending, retries = 3) {
         return next;
       }
       data = next;
+      options?.onPartial?.(data);
     } catch {
       return data;
     }
