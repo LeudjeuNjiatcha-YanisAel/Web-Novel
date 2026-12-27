@@ -6,10 +6,13 @@ import { icon } from "../icons.js";
 import { escapeHtml, coverImage, coverImageTag, formatCount, toast } from "../ui.js";
 import { serverState, markFavoriteSeen, prefs } from "../state.js";
 
-const REDUCE_MOTION =
-  typeof window !== "undefined" &&
-  window.matchMedia &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Respecte à la fois la préférence système et le réglage utilisateur (`html.reduce-motion`).
+function reduceMotion() {
+  return Boolean(
+    (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+    document.documentElement.classList.contains("reduce-motion")
+  );
+}
 
 export function renderHome({ viewRoot, signal }) {
   const cleanups = [];
@@ -18,37 +21,35 @@ export function renderHome({ viewRoot, signal }) {
       <div class="home-v2-bg" aria-hidden="true">
         <div class="home-v2-mesh"></div>
         <div class="home-v2-grid"></div>
-        <div class="home-v2-orb o1"></div>
-        <div class="home-v2-orb o2"></div>
-        <div class="home-v2-orb o3"></div>
+        <div class="home-v2-vignette"></div>
       </div>
 
       <div class="home-v2-wrap">
         <div class="home-v2-copy">
           <p class="home-v2-kicker home-rise" style="--d:0ms">
             <span class="pulse-dot" aria-hidden="true"></span>
-            ${icon("sparkle", 13)} Ton univers manga, en mieux
+            ${icon("sparkle", 12)} Bibliothèque anime &amp; manga
           </p>
           <h1 class="home-v2-title home-rise" style="--d:80ms">
             <span>Le plaisir de lire.</span>
             <span class="home-v2-accent">Le style en plus.</span>
           </h1>
           <p class="home-v2-sub home-rise" style="--d:150ms">
-            Explore, collectionne et reprends ta lecture instantanément. Tout est pensé pour être fluide, beau et rapide.
+            Retrouves tes séries, reprends là où tu t'es arrêté et découvres chaque jour de nouveaux titres — dans une interface pensée pour la vitesse.
           </p>
           <div class="home-v2-actions home-rise" style="--d:220ms">
-            <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("search", 17)} Explorer</a>
-            <a class="btn btn-lg" href="#/catalogue?sort=recent">${icon("clock", 16)} Nouveautés</a>
-            <a class="btn btn-ghost btn-lg" href="#/favorites">${icon("heart", 16)} Favoris</a>
+            <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("search", 16)} Explorer le catalogue</a>
+            <a class="btn btn-lg" href="#/catalogue?sort=recent">${icon("clock", 15)} Nouveautés</a>
           </div>
           <div class="home-v2-stats home-rise" id="home-stats" style="--d:300ms">
-            ${statSkeleton("Sources")}
+            ${statSkeleton("Sources actives")}
             ${statSkeleton("Titres")}
             ${statSkeleton("Chapitres")}
           </div>
         </div>
 
         <div class="home-v2-showcase home-rise" style="--d:140ms">
+          <div class="home-v2-showcase-head"><span>Sélection du moment</span><i></i></div>
           <div class="home-v2-spotlight" id="home-spotlight">
             <div class="spotlight-main skeleton"></div>
             <div class="spotlight-side">
@@ -62,7 +63,7 @@ export function renderHome({ viewRoot, signal }) {
 
     <div class="home-marquee" aria-hidden="true">
       <div class="home-marquee-track">
-        ${["Action","Romance","Seinen","Anime VF","Fantasy","Nouveautés","Manhwa","Populaire","Aventure","Comédie","Action","Romance","Seinen","Anime VF","Fantasy","Nouveautés","Manhwa","Populaire","Aventure","Comédie"].map((t,i)=>`<span>${icon(["sparkle","heart","bookOpen","play","sparkle","clock","library","star","compass","sparkle"][i%10],13)} ${t}</span>`).join("")}
+        ${["Action","Romance","Seinen","Anime VF","Fantasy","Nouveautés","Manhwa","Populaire","Aventure","Comédie","Action","Romance","Seinen","Anime VF","Fantasy","Nouveautés","Manhwa","Populaire","Aventure","Comédie"].map((t,i)=>`<span>${icon(["sparkle","heart","bookOpen","play","sparkle","clock","library","star","search","sparkle"][i%10],12)} ${t}</span>`).join("")}
       </div>
     </div>
 
@@ -95,10 +96,45 @@ async function loadHome(viewRoot, reveal, cleanups, signal) {
   const alive = () => viewRoot.isConnected && !signal?.aborted;
 
   // Toutes les requêtes partent en parallèle : aucune ne bloque le rendu des autres.
+  const spotlightState = { dispose: null };
+  cleanups.push(() => spotlightState.dispose?.());
+  const paintSpotlight = (results) => {
+    if (alive() && results?.length) renderSpotlight(viewRoot, results, spotlightState);
+  };
+
   const extPromise = api.extensions({ signal }).catch(() => ({ installed: [] }));
   const statsPromise = api.stats({ signal }).catch(() => null);
-  const popularPromise = api.search({ sort: "popularity", limit: 12 }, { signal }).catch(() => ({ results: [] }));
-  const recentPromise = api.search({ sort: "recent", limit: 12 }, { signal }).catch(() => ({ results: [] }));
+
+  // Les réponses partielles (sources rapides déjà en cache) alimentent la une et les rails
+  // sans attendre les sources lentes, puis sont remplacées par le résultat complet.
+  const sections = new Map();
+  const mountRail = (rail) => {
+    if (!alive() || !rail || !rail.items.length) return;
+    sections.set(rail.id, rail);
+    railsHost.innerHTML = [...sections.values()].map((r) => railHtml(r)).join("");
+    wireRails(railsHost);
+    railsHost.querySelectorAll(".home-rail-shell").forEach((shell) => {
+      if (!shell.dataset.ready) { shell.dataset.ready = "1"; cleanups.push(initRail(shell)); }
+    });
+    reveal.scan(railsHost);
+  };
+  const popularRail = (results) => mountRail({
+    id:"popular", icon:"sparkle", title:"Tendances du moment", hint:"Les titres les plus suivis en ce moment",
+    items: results || [], href:"#/catalogue?sort=popularity", ranked:true,
+  });
+  const recentRail = (results) => mountRail({
+    id:"recent", icon:"clock", title:"Nouveautés", hint:"Fraîchement ajoutés sur les sources",
+    items: results || [], href:"#/catalogue?sort=recent",
+  });
+
+  const popularPromise = api.search(
+    { sort: "popularity", limit: 12 },
+    { signal, onPartial: (d) => { paintSpotlight(d?.results); popularRail(d?.results); } }
+  ).catch(() => ({ results: [] }));
+  const recentPromise = api.search(
+    { sort: "recent", limit: 12 },
+    { signal, onPartial: (d) => recentRail(d?.results) }
+  ).catch(() => ({ results: [] }));
 
   // Statistiques dès que extensions + stats sont prêtes (sans attendre les recherches).
   Promise.all([extPromise, statsPromise]).then(([extData, stats]) => {
@@ -106,56 +142,41 @@ async function loadHome(viewRoot, reveal, cleanups, signal) {
     renderStats(viewRoot, stats, extData.installed || [], 0);
   });
 
-  // Spotlight dès que la recherche populaire répond.
-  popularPromise.then((popular) => {
-    if (!alive()) return;
-    renderSpotlight(viewRoot, popular.results || []);
-  });
-
-  const sections = [];
-  const mountRail = (rail) => {
-    if (!alive() || !rail || !rail.items.length) return;
-    sections.push(rail);
-    railsHost.innerHTML = sections.map((r) => railHtml(r)).join("");
-    wireRails(railsHost);
-    railsHost.querySelectorAll(".home-rail-shell").forEach((shell) => {
-      if (!shell.dataset.ready) { shell.dataset.ready = "1"; cleanups.push(initRail(shell)); }
-    });
-    reveal.scan(railsHost);
-  };
+  // Spotlight dès que la recherche populaire répond (puis complété quand toutes les sources ont répondu).
+  popularPromise.then((popular) => { paintSpotlight(popular.results || []); popularRail(popular.results || []); });
+  recentPromise.then((recent) => recentRail(recent.results || []));
 
   // Rail anime lancé dès que la liste des extensions est connue (en parallèle des autres).
   const animePromise = extPromise.then((extData) => {
     const animeSource = (extData.installed || []).find((e) => e.mediaType === "anime" && e.enabled);
     if (!animeSource) return null;
-    return api.search({ source: animeSource.id, sort: "popularity", limit: 12 }, { signal })
-      .then((animeRail) => ({ animeSource, animeRail }))
+    return api.search(
+      { source: animeSource.id, sort: "popularity", limit: 12 },
+      { signal, onPartial: (d) => animeRail(animeSource, d?.results) }
+    )
+      .then((animeRailData) => ({ animeSource, animeRail: animeRailData }))
       .catch(() => null);
   });
-
-  const popular = await popularPromise;
-  if (!alive()) return;
-  mountRail({ id:"popular", icon:"sparkle", title:"Tendances du moment", hint:"Les titres les plus suivis en ce moment", items: popular.results || [], href:"#/catalogue?sort=popularity", ranked:true });
-
-  const recent = await recentPromise;
-  if (!alive()) return;
-  mountRail({ id:"recent", icon:"clock", title:"Nouveautés", hint:"Fraîchement ajoutés sur les sources", items: recent.results || [], href:"#/catalogue?sort=recent" });
+  const animeRail = (animeSource, results) => mountRail({
+    id:"anime", icon:"play", title:"Anime à regarder", hint:"Streaming intégré, prêt à lancer",
+    items: results || [], href:`#/catalogue?source=${encodeURIComponent(animeSource.id)}`, accent:true,
+  });
 
   const anime = await animePromise;
-  if (anime && alive()) {
-    mountRail({ id:"anime", icon:"play", title:"Anime à regarder", hint:"Streaming intégré, prêt à lancer", items: anime.animeRail.results || [], href:`#/catalogue?source=${encodeURIComponent(anime.animeSource.id)}`, accent:true });
-  }
+  if (anime && alive()) animeRail(anime.animeSource, anime.animeRail.results || []);
 
-  if (!sections.length && alive()) {
+  if (!sections.size && alive()) {
     railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Aucune source active</h3><p>Active une extension pour remplir ton accueil avec des mangas et animés.</p><a class="btn btn-primary" href="#/extensions">Ouvrir les extensions</a></div>`;
   }
 }
 
-function renderSpotlight(viewRoot, items) {
+function renderSpotlight(viewRoot, items, state = {}) {
   const host = viewRoot.querySelector("#home-spotlight");
   if (!host) return;
-  const picks = (items || []).filter((m) => m && m.cover).slice(0, 3);
+  const picks = (items || []).filter((m) => m && m.cover).slice(0, 5);
   if (!picks.length) return;
+  state.dispose?.();
+  state.dispose = null;
   const [hero, a, b] = picks;
   host.innerHTML = `
     <button class="spotlight-main" data-src="${escapeHtml(hero.sourceId)}" data-nid="${escapeHtml(hero.id)}" aria-label="${escapeHtml(hero.title)}">
@@ -178,7 +199,82 @@ function renderSpotlight(viewRoot, items) {
           </span>
         </button>`).join("")}
     </div>`;
-  host.querySelectorAll("[data-src]").forEach((el) => el.addEventListener("click", () => navigate(`/manga/${el.dataset.src}/${el.dataset.nid}`)));
+  // Délégation : reste valable quand la une change au fil du carrousel.
+  host.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-src]");
+    if (el && host.contains(el)) navigate(`/manga/${el.dataset.src}/${el.dataset.nid}`);
+  });
+  state.dispose = initSpotlightCycle(host, picks);
+}
+
+/** Fait défiler la « une » toutes les 6,5 s avec transition et barre de progression. */
+function initSpotlightCycle(host, picks) {
+  if (reduceMotion() || picks.length < 2) return () => {};
+  const showcase = host.closest(".home-v2-showcase");
+  const main = host.querySelector(".spotlight-main");
+  if (!showcase || !main) return () => {};
+
+  showcase.querySelector(".home-spotlight-dots")?.remove();
+  const dots = document.createElement("div");
+  dots.className = "home-spotlight-dots";
+  dots.setAttribute("aria-hidden", "true");
+  dots.innerHTML = picks.map(() => "<i></i>").join("");
+  showcase.appendChild(dots);
+
+  const DURATION = 6500;
+  let idx = 0;
+  let timer = null;
+
+  function paintDots() {
+    [...dots.children].forEach((dot, i) => {
+      dot.classList.remove("active");
+      if (i === idx) { void dot.offsetWidth; dot.classList.add("active"); }
+    });
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      idx = (idx + 1) % picks.length;
+      const m = picks[idx];
+      main.classList.remove("is-swapping");
+      void main.offsetWidth;
+      main.classList.add("is-swapping");
+      main.dataset.src = m.sourceId;
+      main.dataset.nid = m.id;
+      main.setAttribute("aria-label", m.title);
+      main.querySelector(".spotlight-media").innerHTML = coverImage(m, m.title);
+      main.querySelector(".spotlight-content strong").textContent = m.title;
+      const small = main.querySelector(".spotlight-content small");
+      if (small) small.textContent = m.author || m.sourceName || "Découvrir maintenant";
+      paintDots();
+      schedule();
+    }, DURATION);
+  }
+  function pause() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    dots.classList.add("paused");
+  }
+  function resume() {
+    if (!timer) { dots.classList.remove("paused"); paintDots(); schedule(); }
+  }
+  function onVisibility() { if (document.hidden) pause(); else resume(); }
+
+  paintDots();
+  schedule();
+  host.addEventListener("mouseenter", pause);
+  host.addEventListener("mouseleave", resume);
+  host.addEventListener("focusin", pause);
+  host.addEventListener("focusout", resume);
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    clearTimeout(timer);
+    dots.remove();
+    host.removeEventListener("mouseenter", pause);
+    host.removeEventListener("mouseleave", resume);
+    host.removeEventListener("focusin", pause);
+    host.removeEventListener("focusout", resume);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
 }
 
 function renderStats(viewRoot, data, extensions, popularCount) {
@@ -192,11 +288,11 @@ function renderStats(viewRoot, data, extensions, popularCount) {
   ];
   host.innerHTML = values.map((v) => {
     const n = Number(v.value) || 0;
-    const shown = !REDUCE_MOTION && n > 0 ? "0" : (n ? formatCount(n) : "—");
+    const shown = !reduceMotion() && n > 0 ? "0" : (n ? formatCount(n) : "—");
     return `<div class="home-stat-v2"><strong ${n ? `data-count="${n}"` : ""}>${escapeHtml(shown)}</strong><span>${escapeHtml(v.label)}</span></div>`;
   }).join("");
 
-  if (REDUCE_MOTION) return;
+  if (reduceMotion()) return;
   host.querySelectorAll("strong[data-count]").forEach((el, i) => {
     const target = Number(el.dataset.count) || 0;
     if (!target) return;
@@ -332,13 +428,13 @@ function wireRails(host) {
 
 function initHeroMotion(viewRoot) {
   const hero = viewRoot.querySelector(".home-hero-v2");
-  if (!hero || REDUCE_MOTION) return () => {};
+  if (!hero || reduceMotion()) return () => {};
   let raf = 0;
   function onMove(e) {
     const r = hero.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const mx = (e.clientX - r.left) / r.width - 0.5;
-    const my = (e.clientY - r.top) / r.height - 0.5;
+    const mx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    const my = ((e.clientY - r.top) / r.height - 0.5) * 2;
     if (raf) return;
     raf = requestAnimationFrame(() => { raf = 0; hero.style.setProperty("--mx", mx.toFixed(3)); hero.style.setProperty("--my", my.toFixed(3)); });
   }
@@ -350,7 +446,7 @@ function initHeroMotion(viewRoot) {
 
 function createReveal(viewRoot) {
   let io = null;
-  if (!REDUCE_MOTION && "IntersectionObserver" in window) {
+  if (!reduceMotion() && "IntersectionObserver" in window) {
     io = new IntersectionObserver((entries) => {
       entries.forEach((entry) => { if (entry.isIntersecting) { entry.target.classList.add("is-in"); io.unobserve(entry.target); } });
     }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
@@ -373,7 +469,7 @@ function initRail(shell) {
     if (prev) prev.disabled = rail.scrollLeft <= 2;
     if (next) next.disabled = rail.scrollLeft >= max - 2;
   }
-  function go(dir) { rail.scrollTo({ left: rail.scrollLeft + dir * step(), behavior: REDUCE_MOTION ? "auto" : "smooth" }); }
+  function go(dir) { rail.scrollTo({ left: rail.scrollLeft + dir * step(), behavior: reduceMotion() ? "auto" : "smooth" }); }
   if (prev) { const onPrev = () => go(-1); prev.addEventListener("click", onPrev); disposers.push(() => prev.removeEventListener("click", onPrev)); }
   if (next) { const onNext = () => go(1); next.addEventListener("click", onNext); disposers.push(() => next.removeEventListener("click", onNext)); }
   rail.addEventListener("scroll", updateButtons, { passive: true });
