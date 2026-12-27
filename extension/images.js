@@ -62,8 +62,9 @@ const HOST_RULES = [
   // ComicK (meo.comick.pictures) exige le Referer de son site.
   [".comick.pictures", { referer: "https://comick.io/" }],
   // Anime-Sama (couvertures et miniatures) exige le Referer du site.
-  [".anime-sama.to", { referer: "https://anime-sama.to/" }],
-  [".anime-sama.fr", { referer: "https://anime-sama.to/" }],
+  [".anime-sama.tv", { referer: "https://anime-sama.tv/" }],
+  [".anime-sama.to", { referer: "https://anime-sama.tv/" }],
+  [".anime-sama.fr", { referer: "https://anime-sama.tv/" }],
   // AniList (s4.anilist.co) : couvertures proxifiées pour éviter les blocages de hotlink.
   [".anilist.co", { referer: "https://anilist.co/" }],
   // MangaDex (uploads.mangadex.org) : le CDN refuse le User-Agent navigateur (bot challenge).
