@@ -98,7 +98,10 @@ function withTimeout(promise, ms, label) {
 
 // Laisse plus de temps à MangaDex (throttle + retry interne) qu'aux sources légères.
 function sourceTimeout(source) {
-  return String(source?.id || "").startsWith("mangadex") ? 10_000 : 6_000;
+  const id = String(source?.id || "");
+  // Anime-Sama charge plusieurs pages de saison par fiche : marge plus large.
+  if (id === "animesama") return 15_000;
+  return id.startsWith("mangadex") ? 10_000 : 6_000;
 // Ferme la fonction.
 }
 
@@ -153,13 +156,13 @@ function summaryFromSearch(source, mangaId) {
 
 // Déclare la fonction de récupération des infos manga, avec cache.
 function mangaInfo(source, mangaId) {
-  // Frais 5 min, périmé réutilisable 30 min, erreur mémorisée 30 s.
+  // Frais 5 min, périmé réutilisable 30 min, erreur courte (5 s) pour ne pas bloquer un retry.
   return cache.staleWrap(
     `i:${source.id}:${mangaId}`,
     300_000,
     30 * 60_000,
     () => withTimeout(Promise.resolve(source.getMangaInfo(mangaId)), sourceTimeout(source), source.name),
-    30_000
+    5_000
   );
 // Ferme la fonction.
 }
