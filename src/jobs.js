@@ -61,6 +61,8 @@ function _pump() {
 }
 
 function create({ type, title, total = 0, run }) {
+  if (typeof run !== "function") throw new TypeError("Le gestionnaire du job doit être une fonction");
+  const normalizedTotal = Number.isFinite(Number(total)) ? Math.max(0, Math.floor(Number(total))) : 0;
   const id = `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const job = {
     id,
@@ -68,7 +70,7 @@ function create({ type, title, total = 0, run }) {
     title,
     status: "queued",
     progress: 0,
-    total,
+    total: normalizedTotal,
     message: "En file d'attente…",
     result: null,
     error: null,
