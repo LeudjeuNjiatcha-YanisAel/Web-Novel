@@ -1,10 +1,10 @@
 /* OptiManga Service Worker (cache app-shell + assets + réponses GET API en stale-while-revalidate) */
-const VERSION = "optimanga-v8";
+const VERSION = "optimanga-v9";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/css/style.css?v=18",
-  "/js/main.js?v=18",
+  "/css/style.css?v=19",
+  "/js/main.js?v=19",
   "/js/router.js",
   "/js/api.js",
   "/js/state.js",
