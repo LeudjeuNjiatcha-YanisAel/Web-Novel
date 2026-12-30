@@ -53,3 +53,12 @@ test("same-origin and configured CORS origins are allowed", async () => {
     else process.env.CORS_ORIGINS = previous;
   }
 });
+
+test("search rejects unsupported sort values", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/search?q=test&sort=unknown`);
+    assert.equal(response.status, 400);
+    const body = await response.json();
+    assert.equal(body.error, "Tri invalide");
+  });
+});

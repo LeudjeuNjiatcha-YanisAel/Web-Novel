@@ -571,9 +571,13 @@ router.get("/search", async (req, res, next) => {
     // Extrait les paramètres de recherche de la requête.
     const { q = "", source = "all", genre = "all", status = "all", sort = "relevance" } = req.query;
     // Borne la limite de résultats entre 1 et 100.
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
+    const parsedLimit = Number(req.query.limit);
+    const limit = Number.isFinite(parsedLimit)
+      ? Math.min(100, Math.max(1, Math.floor(parsedLimit)))
+      : 24;
     // Calcule le décalage de pagination.
-    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const parsedOffset = Number(req.query.offset);
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, Math.floor(parsedOffset)) : 0;
     // Regroupe les options de recherche.
     const options = { genre, status, sort, limit, offset };
     // Liste des critères de tri autorisés.
