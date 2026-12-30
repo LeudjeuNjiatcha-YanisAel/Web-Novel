@@ -17,6 +17,15 @@ npm start
 
 Puis ouvrir http://localhost:3000
 
+## Variables d’environnement
+
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `PORT` | `3000` | Port HTTP du serveur |
+| `OPTIMANGA_DOWNLOADS_DIR` | `downloads/` | Dossier des exports CBZ |
+| `NOVELHUB_DATA_DIR` | `data/` | Dossier du fichier d’état JSON |
+| `CORS_ORIGINS` | même origine | Liste séparée par des virgules des origines autorisées |
+
 ## Fonctionnalités
 
 - **Catalogue** — tous les mangas de la source active sont listés avec chargement automatique au défilement (IntersectionObserver, sans bouton « Charger plus »), recherche plein texte, filtres par genre/statut, tris (popularité, note, récent, chapitres, titre).
