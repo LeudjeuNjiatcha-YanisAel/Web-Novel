@@ -23,6 +23,7 @@ const cache = require("./cache");
 // Importe la gestion des tâches asynchrones.
 const jobs = require("./jobs");
 const crypto = require("crypto");
+const packageInfo = require("../package.json");
 
 // Cache "stale-while-revalidate" pour les recherches (les sources distantes sont lentes).
 const SEARCH_FRESH_MS = 90_000;
@@ -384,7 +385,13 @@ router.get("/image", async (req, res, next) => {
 // ---------------------------------------------------------------------------
 
 router.get("/health", (req, res) => {
-  res.json({ ok: true, uptime: process.uptime(), time: new Date().toISOString() });
+  res.json({
+    ok: true,
+    uptime: process.uptime(),
+    time: new Date().toISOString(),
+    version: packageInfo.version,
+    node: process.version,
+  });
 });
 
 router.get("/metrics", (req, res) => {

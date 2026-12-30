@@ -23,6 +23,8 @@ test("health responds with security headers", async () => {
     assert.equal(body.ok, true);
     assert.equal(typeof body.uptime, "number");
     assert.equal(typeof body.time, "string");
+    assert.equal(typeof body.version, "string");
+    assert.equal(body.node, process.version);
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.equal(response.headers.get("x-frame-options"), "DENY");
     assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
