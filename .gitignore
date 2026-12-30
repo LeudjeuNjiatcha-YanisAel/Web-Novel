@@ -3,3 +3,5 @@ downloads/
 data/db.json
 npm-debug.log*
 *.log
+.tmp-*/
+data/*.tmp
