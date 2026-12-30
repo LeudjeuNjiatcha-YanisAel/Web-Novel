@@ -20,12 +20,27 @@ let saveTimer = null;
 
 function _load() {
   if (state) return state;
-  state = { ...DEFAULTS };
+  state = JSON.parse(JSON.stringify(DEFAULTS));
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, "utf-8"));
-      state = { ...DEFAULTS, ...parsed };
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const key of ["favorites", "history", "library"]) {
+          if (Array.isArray(parsed[key])) state[key] = parsed[key];
+        }
+        for (const key of ["progress", "extensions"]) {
+          if (parsed[key] && typeof parsed[key] === "object" && !Array.isArray(parsed[key])) state[key] = parsed[key];
+        }
+        if (parsed.stats && typeof parsed.stats === "object" && !Array.isArray(parsed.stats)) {
+          state.stats = {
+            downloads: Number.isFinite(parsed.stats.downloads) ? Math.max(0, parsed.stats.downloads) : 0,
+            chaptersRead: Number.isFinite(parsed.stats.chaptersRead) ? Math.max(0, parsed.stats.chaptersRead) : 0,
+          };
+        }
+      } else {
+        throw new Error("racine JSON invalide");
+      }
     } catch (err) {
       console.error("[db] fichier illisible, réinitialisation :", err.message);
     }
