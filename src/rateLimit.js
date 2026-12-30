@@ -32,9 +32,14 @@ function limiter({ windowMs = 60_000, max = 600 } = {}) {
       for (const [k, v] of buckets) if (now - v.start >= windowMs) buckets.delete(k);
       // Ferme le bloc de nettoyage
     }
+    const remaining = Math.max(0, max - bucket.count);
+    res.setHeader("X-RateLimit-Limit", String(max));
+    res.setHeader("X-RateLimit-Remaining", String(remaining));
+    res.setHeader("X-RateLimit-Reset", String(Math.ceil((bucket.start + windowMs) / 1000)));
     // Vérifie si la limite de requêtes est dépassée
     if (bucket.count > max) {
       // Renvoie une erreur 429 (trop de requêtes)
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil((bucket.start + windowMs - now) / 1000))));
       return res.status(429).json({ error: "Trop de requêtes, réessayez dans un instant." });
       // Ferme le bloc de dépassement
     }
