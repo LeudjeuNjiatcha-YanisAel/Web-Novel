@@ -53,8 +53,11 @@ function entry(key) {
 function set(key, value, ttlMs = 60_000, staleMs = 0) {
   // Calcule l'instant courant
   const now = Date.now();
+  const ttl = Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : 60_000;
+  const stale = Number.isFinite(staleMs) ? Math.max(0, staleMs) : 0;
   // Stocke la valeur avec son horodatage d'expiration
-  store.set(key, { value, expires: now + ttlMs, staleUntil: now + ttlMs + staleMs, error: null });
+  const expires = ttl <= 0 ? now - 1 : now + ttl;
+  store.set(key, { value, expires, staleUntil: expires + stale, error: null });
   // Applique la limite de taille
   evict();
   // Retourne la valeur enregistrée
