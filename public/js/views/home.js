@@ -1,7 +1,7 @@
 // OptiManga — accueil (cinématique, rapide, personnalisé)
 
 import { api } from "../api.js";
-import { navigate } from "../router.js";
+import { navigate, requestRender } from "../router.js";
 import { icon } from "../icons.js";
 import { escapeHtml, coverImage, coverImageTag, formatCount, toast } from "../ui.js";
 import { serverState, markFavoriteSeen, prefs } from "../state.js";
@@ -38,18 +38,25 @@ export function renderHome({ viewRoot, signal }) {
         <div class="home-v2-copy">
           <p class="home-v2-kicker home-rise" style="--d:0ms">
             <span class="pulse-dot" aria-hidden="true"></span>
-            ${icon("sparkle", 12)} Bibliothèque anime &amp; manga
+            ${icon("sparkle", 12)} Ta bibliothèque
           </p>
           <h1 class="home-v2-title home-rise" style="--d:80ms">
-            <span>Le plaisir de lire.</span>
-            <span class="home-v2-accent">Le style en plus.</span>
+            <span>Ta prochaine histoire</span>
+            <span class="home-v2-accent">commence ici.</span>
           </h1>
           <p class="home-v2-sub home-rise" style="--d:150ms">
-            Retrouves tes séries, reprends là où tu t'es arrêté et découvres chaque jour de nouveaux titres — dans une interface pensée pour la vitesse.
+            Manga ou anime, retrouve tes favoris, reprends ta lecture et explore les nouveautés de toutes tes sources.
           </p>
+          <form class="home-search home-rise" id="home-search" style="--d:220ms" role="search">
+            <span class="home-search-icon">${icon("search", 16)}</span>
+            <label class="sr-only" for="home-search-input">Rechercher un manga ou un anime</label>
+            <input id="home-search-input" name="q" type="search" autocomplete="off" placeholder="Rechercher un titre..." />
+            <button type="submit" aria-label="Lancer la recherche">${icon("arrowRight", 18)}</button>
+          </form>
           <div class="home-v2-actions home-rise" style="--d:220ms">
-            <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("search", 16)} Explorer le catalogue</a>
+            <a class="btn btn-primary btn-lg" href="#/catalogue">${icon("library", 16)} Explorer</a>
             <a class="btn btn-lg" href="#/catalogue?sort=recent">${icon("clock", 15)} Nouveautés</a>
+            <a class="btn btn-lg" href="#/favorites">${icon("heart", 15)} Favoris</a>
           </div>
           <div class="home-v2-stats home-rise" id="home-stats" style="--d:300ms">
             ${statSkeleton("Sources actives")}
@@ -89,6 +96,13 @@ export function renderHome({ viewRoot, signal }) {
   cleanups.push(() => reveal.destroy());
   cleanups.push(initHeroMotion(viewRoot));
   cleanups.push(initAnimeFx(viewRoot));
+
+  viewRoot.querySelector("#home-search")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = event.currentTarget.querySelector("#home-search-input");
+    const q = input?.value.trim();
+    navigate(q ? `/catalogue?q=${encodeURIComponent(q)}` : "/catalogue");
+  });
 
   renderContinue(viewRoot);
   loadUpdates(viewRoot, reveal, signal);
