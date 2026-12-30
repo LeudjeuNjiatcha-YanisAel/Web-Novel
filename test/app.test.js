@@ -62,3 +62,24 @@ test("search rejects unsupported sort values", async () => {
     assert.equal(body.error, "Tri invalide");
   });
 });
+
+test("state rejects prototype property names in progress", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        progress: {
+          __proto__: { read: ["1"] },
+          constructor: { read: ["2"] },
+          "manga-1": { read: ["3"], words: 12 },
+        },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.progress["manga-1"].words, 12);
+    assert.equal(Object.hasOwn(body.progress, "__proto__"), false);
+    assert.equal(Object.hasOwn(body.progress, "constructor"), false);
+  });
+});

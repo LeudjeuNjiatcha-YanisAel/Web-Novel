@@ -1021,6 +1021,7 @@ router.put("/state", (req, res, next) => {
         const clean = {};
         // Parcourt au plus 500 entrées de progression.
         for (const [k, v] of Object.entries(value).slice(0, 500)) {
+          if (k === "__proto__" || k === "prototype" || k === "constructor") continue;
           // Ignore les entrées de progression invalides.
           if (typeof v !== "object" || !v) continue;
           // Construit une entrée de progression nettoyée.
