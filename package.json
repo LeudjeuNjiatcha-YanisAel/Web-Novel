@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "check": "npm test && npm audit --audit-level=high"
   },
   "dependencies": {
     "adm-zip": "^0.7.2",
