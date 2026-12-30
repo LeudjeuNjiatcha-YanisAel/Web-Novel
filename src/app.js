@@ -3,8 +3,6 @@
 
 // Importe le framework web Express
 const express = require("express");
-// Importe le middleware CORS pour autoriser les requêtes cross-origin
-const cors = require("cors");
 // Importe le module natif de gestion des fichiers
 const fs = require("fs");
 // Importe le module natif de gestion des chemins
@@ -80,8 +78,27 @@ function createApp() {
 
   // Fait confiance au proxy pour déterminer l'IP réelle du client
   app.set("trust proxy", true);
-  // Active le middleware CORS
-  app.use(cors());
+  // Restreint CORS aux origines configurées (same-origin reste autorisée).
+  const configuredOrigins = String(process.env.CORS_ORIGINS || process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (!origin) return next();
+    const host = req.headers.host;
+    const sameOrigin = host
+      ? [`http://${host}`, `https://${host}`].includes(origin)
+      : false;
+    const allowed = sameOrigin || configuredOrigins.includes("*") || configuredOrigins.includes(origin);
+    if (!allowed) return res.status(403).json({ error: "Origine CORS non autorisée" });
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+    if (req.method === "OPTIONS") return res.sendStatus(204);
+    next();
+  });
   // Active le parseur JSON avec une limite de taille de 1 Mo
   app.use(express.json({ limit: "1mb" }));
   // Applique le limiteur de débit (1200 requêtes par minute)
@@ -91,6 +108,12 @@ function createApp() {
   app.use((req, res, next) => {
     // Empêche le navigateur de deviner le type MIME
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*; connect-src 'self'; media-src 'self' blob: https://*; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     // Passe au middleware suivant
     next();
     // Ferme le middleware

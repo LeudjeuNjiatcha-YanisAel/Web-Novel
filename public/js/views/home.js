@@ -123,11 +123,14 @@ async function loadHome(viewRoot, reveal, cleanups, signal) {
   // Toutes les requêtes partent en parallèle : aucune ne bloque le rendu des autres.
   const spotlightState = { dispose: null };
   cleanups.push(() => spotlightState.dispose?.());
+  let extDataSnapshot = null;
   const paintSpotlight = (results) => {
     if (alive() && results?.length) renderSpotlight(viewRoot, results, spotlightState);
   };
 
-  const extPromise = api.extensions({ signal }).catch(() => ({ installed: [] }));
+  const extPromise = api.extensions({ signal })
+    .then((data) => { extDataSnapshot = data; return data; })
+    .catch(() => ({ installed: [] }));
   const statsPromise = api.stats({ signal }).catch(() => null);
 
   // Les réponses partielles (sources rapides déjà en cache) alimentent la une et les rails
@@ -191,8 +194,14 @@ async function loadHome(viewRoot, reveal, cleanups, signal) {
   if (anime && alive()) animeRail(anime.animeSource, anime.animeRail.results || []);
 
   if (!sections.size && alive()) {
-    railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Catalogue momentanément indisponible</h3><p>Les sources mettent plus de temps que prévu à répondre. Tu peux relancer leur chargement ou vérifier les extensions.</p><div class="empty-actions"><button class="btn btn-primary" type="button" id="home-retry">Réessayer</button><a class="btn" href="#/extensions">Ouvrir les extensions</a></div></div>`;
-    railsHost.querySelector("#home-retry")?.addEventListener("click", () => requestRender());
+    const installed = extDataSnapshot?.installed || [];
+    const enabled = installed.filter((source) => source.enabled);
+    if (!enabled.length) {
+      railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Aucune source active</h3><p>Active une extension pour remplir ton accueil avec des mangas et animés.</p><a class="btn btn-primary" href="#/extensions">Ouvrir les extensions</a></div>`;
+    } else {
+      railsHost.innerHTML = `<div class="empty">${icon("info", 40)}<h3>Sources momentanément indisponibles</h3><p>Les sources sont installées et actives, mais elles ne répondent pas pour le moment. Tes autres contenus restent accessibles.</p><button class="btn btn-primary" data-retry-home>Réessayer</button><a class="btn" href="#/extensions">Gérer les sources</a></div>`;
+      railsHost.querySelector("[data-retry-home]")?.addEventListener("click", () => navigate("/"));
+    }
   }
 }
 

@@ -1,0 +1,53 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createApp } = require("../src/app");
+
+async function withServer(run) {
+  const server = createApp().listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const address = server.address();
+  try {
+    await run(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("health responds with security headers", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/health`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(typeof body.uptime, "number");
+    assert.equal(typeof body.time, "string");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("x-frame-options"), "DENY");
+    assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+  });
+});
+
+test("same-origin and configured CORS origins are allowed", async () => {
+  const previous = process.env.CORS_ORIGINS;
+  process.env.CORS_ORIGINS = "https://client.example";
+  try {
+    await withServer(async (baseUrl) => {
+      let response = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: "https://client.example" },
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("access-control-allow-origin"), "https://client.example");
+
+      response = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: "https://blocked.example" },
+      });
+      assert.equal(response.status, 403);
+    });
+  } finally {
+    if (previous === undefined) delete process.env.CORS_ORIGINS;
+    else process.env.CORS_ORIGINS = previous;
+  }
+});

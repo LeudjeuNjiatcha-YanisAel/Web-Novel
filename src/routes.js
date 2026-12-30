@@ -582,6 +582,8 @@ router.get("/search", async (req, res, next) => {
     let paginated = false;
     // Indique si certaines sources sont encore en cours de chargement en arrière-plan.
     let partial = false;
+    // Détaille les sources réussies, indisponibles ou sans résultat.
+    let sourceStatus = [];
 
     // Cas d'une recherche sur toutes les sources.
     if (source === "all") {
@@ -615,6 +617,21 @@ router.get("/search", async (req, res, next) => {
               })
           )
         );
+        sourceStatus = perSource.map((r, index) => {
+          if (r.status === "rejected") {
+            return { id: sources[index].id, name: sources[index].name, status: "unavailable", error: r.reason?.message || "Indisponible" };
+          }
+          if (!r.value.value) {
+            return { id: r.value.source.id, name: r.value.source.name, status: "pending" };
+          }
+          const normalized = normalizeSearch(r.value.value, 0);
+          return {
+            id: r.value.source.id,
+            name: r.value.source.name,
+            status: normalized.results.length ? "available" : "empty",
+          };
+        });
+        if (sourceStatus.some((entry) => entry.status === "pending" || entry.status === "unavailable")) partial = true;
         // Concatène les résultats de toutes les sources, annotés de leur origine.
         const candidates = perSource.flatMap((r) =>
           r.status === "fulfilled" && r.value.value
@@ -667,7 +684,7 @@ router.get("/search", async (req, res, next) => {
     }
 
     // Renvoie un objet JSON en réponse.
-    res.json({ count: results.length, total, paginated, partial, results });
+    res.json({ count: results.length, total, paginated, partial, sourceStatus, results });
   // Ferme le bloc try puis ouvre le bloc catch (erreur).
   } catch (err) {
     // Transmet l'erreur au middleware de gestion d'erreurs.
