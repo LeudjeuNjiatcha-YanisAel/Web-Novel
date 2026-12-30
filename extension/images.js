@@ -265,6 +265,8 @@ function isProxiable(url) {
   }
   // N'accepte que les protocoles http et https.
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  // Refuse les URLs contenant des informations d'identification.
+  if (parsed.username || parsed.password) return false;
   // Accepte uniquement si une règle d'hôte s'applique.
   return Boolean(ruleFor(parsed.toString()));
 // Fermeture de la fonction isProxiable.
